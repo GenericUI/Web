@@ -173,6 +173,9 @@ expect object WebBrowserDomBridge {
     fun setWebSplashError(message: String, stackTrace: String? = null, title: String = "Error")
     fun finishWebSplash(fadeDurationMs: Int = 350)
     fun triggerBrowserFileDownload(fileName: String, mimeType: String, bytes: ByteArray): Boolean
+
+    fun isDocumentHidden(): Boolean
+    fun observeDocumentVisibility(listener: (hidden: Boolean) -> Unit): () -> Unit
 }
 
 internal var lastWebSplashStatusState: String = WebSplashConfig.STATUS_INITIALIZING
@@ -345,8 +348,9 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
         keys.add(clean)
         keys.add(clean.lowercase())
         keys.add("res://$clean")
-        keys.add("res/$clean")
+        keys.add("app/$clean")
         keys.add("gui/$clean")
+        keys.add("res/$clean")
     }
 
     if (clean.endsWith(".scss", ignoreCase = true) || clean.endsWith(".sass", ignoreCase = true)) {
@@ -444,22 +448,28 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
             keys.add(matchedResId.toResourceUri())
             keys.add("drawable/${matchedResId.name}")
             keys.add("assets/drawable/${matchedResId.name}")
+            keys.add(matchedResId.canonicalRelativePath)
+            keys.add(matchedResId.canonicalRelativePath.lowercase())
             val rel = matchedResId.relativePath.replace('\\', '/').trimStart('/')
             if (rel.isNotEmpty()) {
                 keys.add(rel)
                 keys.add(rel.lowercase())
+                keys.add("app/$rel")
                 keys.add("res/$rel")
                 keys.add("res://$rel")
                 keys.add("assets/drawable/$rel")
+                keys.add("app/assets/drawable/$rel")
                 keys.add("res/assets/drawable/$rel")
                 keys.add("res://assets/drawable/$rel")
                 val relFileName = rel.substringAfterLast('/')
                 if (relFileName.isNotEmpty()) {
                     keys.add(relFileName)
                     keys.add(relFileName.lowercase())
+                    keys.add("app/$relFileName")
                     keys.add("res/$relFileName")
                     keys.add("drawable/$relFileName")
                     keys.add("assets/drawable/$relFileName")
+                    keys.add("app/assets/drawable/$relFileName")
                     keys.add("res/assets/drawable/$relFileName")
                     keys.add("res://assets/drawable/$relFileName")
                 }

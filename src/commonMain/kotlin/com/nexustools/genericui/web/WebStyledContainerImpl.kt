@@ -38,48 +38,57 @@ class WebStyledContainerImpl(
         applyStyledVisualsToDom(visualsState)
     }
 
+    private fun isTextBubbleComponent(): Boolean {
+        val raw = "${nativeWidget.tagName} $componentClassPrefix".trim().lowercase()
+        val tokens = raw.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return tokens.any {
+            val norm = it.removePrefix("genericui:")
+            norm == "text-bubble" || norm == "textbubble" || norm == "gui-text-bubble"
+        }
+    }
+
     private fun applyStyledVisualsToDom(visuals: StyledVisualSpec) {
-        visuals.backgroundColor?.let {
+        val effVisuals = if (isTextBubbleComponent()) visuals.withoutBackdropFilter() else visuals
+        effVisuals.backgroundColor?.let {
             nativeWidget.setStyle("background-color", it.toCssRgbaString())
         }
-        visuals.backgroundGradient?.let {
+        effVisuals.backgroundGradient?.let {
             nativeWidget.setStyle("background-image", it.toCssString())
         }
-        visuals.textColor?.let {
+        effVisuals.textColor?.let {
             nativeWidget.setStyle("color", it.toCssRgbaString())
         }
-        if (visuals.hasBorder) {
-            nativeWidget.setStyle("border-width", "${visuals.borderWidthPx ?: 1f}px")
-            nativeWidget.setStyle("border-style", (visuals.borderStyle?.cssValue ?: "solid"))
-            visuals.borderColor?.let {
+        if (effVisuals.hasBorder) {
+            nativeWidget.setStyle("border-width", "${effVisuals.borderWidthPx ?: 1f}px")
+            nativeWidget.setStyle("border-style", (effVisuals.borderStyle?.cssValue ?: "solid"))
+            effVisuals.borderColor?.let {
                 nativeWidget.setStyle("border-color", it.toCssRgbaString())
             }
-        } else if (visuals.borderWidthPx != null && visuals.borderWidthPx <= 0f) {
+        } else if (effVisuals.borderWidthPx != null && effVisuals.borderWidthPx <= 0f) {
             nativeWidget.setStyle("border", "none")
             nativeWidget.setStyle("border-width", "0px")
         }
-        visuals.borderRadiusPx?.let {
+        effVisuals.borderRadiusPx?.let {
             nativeWidget.setStyle("border-radius", "${it}px")
         }
-        visuals.opacity?.let {
+        effVisuals.opacity?.let {
             nativeWidget.setStyle("opacity", it.toString())
         }
-        visuals.padding?.let { pad ->
+        effVisuals.padding?.let { pad ->
             nativeWidget.setStyle("padding", "${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px")
         }
-        if (visuals.boxShadowColor != null && (visuals.boxShadowBlurPx ?: 0f) > 0f) {
+        if (effVisuals.boxShadowColor != null && (effVisuals.boxShadowBlurPx ?: 0f) > 0f) {
             nativeWidget.setStyle(
                 "box-shadow",
-                "0px 2px ${visuals.boxShadowBlurPx}px ${visuals.boxShadowColor.toCssRgbaString()}"
+                "0px 2px ${effVisuals.boxShadowBlurPx}px ${effVisuals.boxShadowColor.toCssRgbaString()}"
             )
         }
-        val backdropCss = visuals.backdropFilter?.toCssString()
-            ?: visuals.backdropBlurPx?.takeIf { it > 0f }?.let { "blur(${it}px)" }
-        if (backdropCss != null) {
-            nativeWidget.setStyle("backdrop-filter", backdropCss)
-            nativeWidget.setStyle("-webkit-backdrop-filter", backdropCss)
+        if (isTextBubbleComponent()) {
+            WebBackdropFilterUtil.applyToElement(nativeWidget, effVisuals.withoutBackdropFilter())
+        } else {
+            WebBackdropFilterUtil.applyToElement(nativeWidget, effVisuals)
         }
-        visuals.filter?.let {
+        effVisuals.filter?.let {
             nativeWidget.setStyle("filter", it.toCssString())
         }
     }

@@ -8,7 +8,6 @@ import com.nexustools.genericui.event.KeyEvent
 import com.nexustools.genericui.geometry.Size
 import com.nexustools.genericui.nativeimpl.shell.MenuBarNativeImpl
 import com.nexustools.genericui.nativeimpl.shell.WindowNativeImpl
-import com.nexustools.genericui.window.PipConfig
 import com.nexustools.genericui.window.TitleBar
 import com.nexustools.genericui.window.TitleCapabilities
 import com.nexustools.genericui.window.WindowAspectRatioHelper
@@ -76,7 +75,6 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
     private var baselineZIndex: String? = null
     private var hasBeenBroughtToFront: Boolean = false
     private var fullscreenElementImpl: NativeImpl<*>? = null
-    private var pipActive: Boolean = false
 
     private var titleBarInstructions: TitleBar? = null
     private var menuBarImpl: MenuBarNativeImpl<*>? = null
@@ -290,8 +288,7 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
             widthPx = widthPx,
             heightPx = heightPx,
             windowState = if (fullscreenFlag) WindowState.FULLSCREEN else windowState,
-            isFullscreen = fullscreenFlag,
-            isInPictureInPicture = pipActive
+            isFullscreen = fullscreenFlag
         )
 
     internal fun notifyPostLayoutResize() {
@@ -757,17 +754,6 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
             navSlot.appendChild(navDom)
         }
     }
-
-    override fun enterPictureInPicture(config: PipConfig): Boolean {
-        pipActive = true
-        return true
-    }
-
-    override fun exitPictureInPicture() {
-        pipActive = false
-    }
-
-    override fun isInPictureInPicture(): Boolean = pipActive
 
     override fun showWindow() {
         val isSecondary = nativeWidget.getAttribute("data-tool-modal") == "true" ||

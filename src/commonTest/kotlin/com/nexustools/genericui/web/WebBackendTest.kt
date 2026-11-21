@@ -21,6 +21,7 @@ import com.nexustools.genericui.event.KeyShortcut
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -722,5 +723,52 @@ class WebBackendTest {
         val portWrapper = rootDom.children[2]
         assertEquals("form-floating", portWrapper.className)
         assertEquals("Port", portWrapper.children.first { it.tagName == "label" }.textContent)
+    }
+
+    @Test
+    fun testStyledButtonAndStyledContainerBackdropFilterAndCompositorPromotion() {
+        val factory = WebNativeFactory()
+        GenericUI.activeFactory = factory
+        factory.createApplication()
+
+        val window = Window("Backdrop Filter Test")
+        val root = Container()
+        window.setContent(root)
+        window.show()
+
+        val glassBtn = com.nexustools.genericui.component.action.StyledButton("Glass").apply {
+            setBackdropBlur(8)
+        }
+        val glassBox = StyledContainer().apply {
+            setBackdropBlur(10)
+        }
+        root.addChild(glassBtn)
+        root.addChild(glassBox)
+
+        val btnImpl = glassBtn.nativeImpl as WebStyledButtonImpl
+        val btnDom = btnImpl.nativeWidget
+        assertEquals("blur(8px)", btnDom.getStyle("backdrop-filter"))
+        assertEquals("blur(8px)", btnDom.getStyle("-webkit-backdrop-filter"))
+        assertEquals("translateZ(0)", btnDom.getStyle("transform"))
+
+        glassBtn.backdropFilter = null
+        assertNull(btnDom.getStyle("backdrop-filter"))
+        assertNull(btnDom.getStyle("-webkit-backdrop-filter"))
+        assertNull(btnDom.getStyle("transform"))
+
+        // Existing transform is preserved when promoting & clearing compositor layer
+        btnDom.setStyle("transform", "scale(1.05)")
+        glassBtn.setBackdropBlur(12)
+        assertEquals("blur(12px)", btnDom.getStyle("backdrop-filter"))
+        assertEquals("blur(12px)", btnDom.getStyle("-webkit-backdrop-filter"))
+        assertEquals("scale(1.05) translateZ(0)", btnDom.getStyle("transform"))
+
+        glassBtn.backdropFilter = null
+        assertEquals("scale(1.05)", btnDom.getStyle("transform"))
+
+        val boxImpl = glassBox.nativeImpl as WebStyledContainerImpl
+        assertEquals("blur(10px)", boxImpl.nativeWidget.getStyle("backdrop-filter"))
+        assertEquals("blur(10px)", boxImpl.nativeWidget.getStyle("-webkit-backdrop-filter"))
+        assertEquals("translateZ(0)", boxImpl.nativeWidget.getStyle("transform"))
     }
 }

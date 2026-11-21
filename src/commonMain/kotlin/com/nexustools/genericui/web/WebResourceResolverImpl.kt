@@ -314,30 +314,36 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                 keys.add(r.id.toString())
                 keys.add("res://${r.id}")
                 keys.add(r.toResourceUri())
+                keys.add(r.canonicalRelativePath)
+                keys.add("res://${r.canonicalRelativePath}")
                 if (r.relativePath.isNotBlank()) {
                     keys.add(r.relativePath)
                     val cleanRel = r.relativePath.trim().replace('\\', '/').removePrefix("/")
                     keys.add(cleanRel)
-                    keys.add("res/$cleanRel")
+                    keys.add("app/$cleanRel")
                     keys.add("gui/$cleanRel")
-                    if (cleanRel.startsWith("res/") || cleanRel.startsWith("gui/")) {
+                    keys.add("res/$cleanRel")
+                    if (cleanRel.startsWith("app/") || cleanRel.startsWith("gui/") || cleanRel.startsWith("res/")) {
                         keys.add(cleanRel.substring(4))
                     }
                     if (r.type == ResourceType.STYLE) {
                         val normalizedCss = WebStyleSheetManager.normalizeCssHref(cleanRel)
                         keys.add(normalizedCss)
-                        keys.add("res/$normalizedCss")
+                        keys.add("app/$normalizedCss")
                         keys.add("gui/$normalizedCss")
+                        keys.add("res/$normalizedCss")
                     }
                 }
                 if (r.name.isNotBlank()) {
                     keys.add(r.name)
                     keys.add("${r.type.directoryName}/${r.name}")
-                    keys.add("res/${r.type.directoryName}/${r.name}")
+                    keys.add("app/${r.type.directoryName}/${r.name}")
                     keys.add("gui/${r.type.directoryName}/${r.name}")
+                    keys.add("res/${r.type.directoryName}/${r.name}")
                     keys.add("@${r.type.directoryName}/${r.name}")
                     if (r.type == ResourceType.STYLE) {
                         keys.add("styles/${r.name}.css")
+                        keys.add("app/styles/${r.name}.css")
                         keys.add("res/styles/${r.name}.css")
                         keys.add("styles/${r.name}.scss")
                     }
@@ -421,19 +427,19 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
             if (registered.type == ResourceType.STYLE) {
                 if (relPath.isNotBlank()) {
                     val normalized = WebStyleSheetManager.normalizeCssHref(relPath)
-                    return if (normalized.startsWith("gui/") || normalized.startsWith("res/") || normalized.startsWith("http")) {
+                    return if (normalized.startsWith("gui/") || normalized.startsWith("app/") || normalized.startsWith("res/") || normalized.startsWith("http")) {
                         normalized
                     } else {
-                        "res/$normalized"
+                        "${ResourceID.scopePrefixFromModuleByte(registered.moduleByte)}/$normalized"
                     }
                 }
-                return "res/styles/${registered.name.ifBlank { "style_${registered.id}" }}.css"
+                return "${ResourceID.scopePrefixFromModuleByte(registered.moduleByte)}/styles/${registered.name.ifBlank { "style_${registered.id}" }}.css"
             }
-            if (relPath.startsWith("gui/") || relPath.startsWith("res/") || relPath == WebNamespaceSpec.DEFAULT_NAMESPACE_XML_FILENAME) {
+            if (relPath.startsWith("gui/") || relPath.startsWith("app/") || relPath.startsWith("res/") || relPath == WebNamespaceSpec.DEFAULT_NAMESPACE_XML_FILENAME) {
                 return relPath
             }
             if (relPath.isNotBlank()) {
-                return "res/$relPath"
+                return "${ResourceID.scopePrefixFromModuleByte(registered.moduleByte)}/$relPath"
             }
             val drawable = Resources.activeTable.getDrawable(registered)
             val ext = drawable?.format?.ifEmpty { "svg" } ?: when (registered.type) {
@@ -443,12 +449,7 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                 else -> "bin"
             }
             val fileName = "${registered.name}.$ext"
-            val isBuiltInGui = registered.id == Resources.LOADING_IMAGE.id ||
-                registered.id == Resources.GENERICUI.id ||
-                registered.id == Resources.BOOTSTRAP.id ||
-                registered.id == Resources.BOOTSTRAP_JS.id ||
-                registered.id == Resources.BOOTSTRAP_ICONS.id
-            val prefix = if (isBuiltInGui) "gui" else "res"
+            val prefix = ResourceID.scopePrefixFromModuleByte(registered.moduleByte)
             return "$prefix/${registered.type.directoryName}/$fileName"
         }
     }

@@ -192,12 +192,7 @@ class WebStyledButtonImpl(
                 "0px 2px ${effective.boxShadowBlurPx}px ${effective.boxShadowColor.toCssRgbaString()}"
             )
         }
-        val backdropCss = effective.backdropFilter?.toCssString()
-            ?: effective.backdropBlurPx?.takeIf { it > 0f }?.let { "blur(${it}px)" }
-        if (backdropCss != null) {
-            nativeWidget.setStyle("backdrop-filter", backdropCss)
-            nativeWidget.setStyle("-webkit-backdrop-filter", backdropCss)
-        }
+        WebBackdropFilterUtil.applyToElement(nativeWidget, effective)
         effective.filter?.let {
             nativeWidget.setStyle("filter", it.toCssString())
         }

@@ -2544,4 +2544,27 @@ actual object WebBrowserDomBridge {
             true
         }.getOrDefault(false)
     }
+
+    actual fun isDocumentHidden(): Boolean {
+        if (!isBrowserEnvironment) return false
+        return runCatching {
+            js("typeof document !== 'undefined' && document.hidden === true") as Boolean
+        }.getOrDefault(false)
+    }
+
+    actual fun observeDocumentVisibility(listener: (hidden: Boolean) -> Unit): () -> Unit {
+        if (!isBrowserEnvironment) return {}
+        val handler: () -> Unit = {
+            listener(isDocumentHidden())
+        }
+        val jsHandler: dynamic = handler
+        runCatching {
+            js("if (typeof document !== 'undefined' && document.addEventListener) { document.addEventListener('visibilitychange', jsHandler); }")
+        }
+        return {
+            runCatching {
+                js("if (typeof document !== 'undefined' && document.removeEventListener) { document.removeEventListener('visibilitychange', jsHandler); }")
+            }
+        }
+    }
 }

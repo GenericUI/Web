@@ -2542,4 +2542,25 @@ actual object WebBrowserDomBridge {
         val dataUrl = DataUrlCodec.encodeBytes(bytes, resolvedMime)
         return wasmTriggerBrowserFileDownload(resolvedName, resolvedMime, dataUrl)
     }
+
+    actual fun isDocumentHidden(): Boolean {
+        if (!isBrowserEnvironment) return false
+        return wasmIsDocumentHidden()
+    }
+
+    actual fun observeDocumentVisibility(listener: (hidden: Boolean) -> Unit): () -> Unit {
+        if (!isBrowserEnvironment) return {}
+        return wasmObserveDocumentVisibility { hidden -> listener(hidden) }
+    }
 }
+
+@JsFun("() => typeof document !== 'undefined' && document.hidden === true")
+private external fun wasmIsDocumentHidden(): Boolean
+
+@JsFun("(onChanged) => { " +
+    "if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return () => {}; " +
+    "const fn = () => { try { onChanged(document.hidden === true); } catch (_e) {} }; " +
+    "document.addEventListener('visibilitychange', fn); " +
+    "return () => { try { document.removeEventListener('visibilitychange', fn); } catch (_e) {} }; " +
+    "}")
+private external fun wasmObserveDocumentVisibility(onChanged: (Boolean) -> Unit): () -> Unit

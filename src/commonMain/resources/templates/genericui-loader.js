@@ -678,6 +678,40 @@
         }
     }
 
+    function resolveOfflineBuildHash() {
+        var doc = global.document;
+        if (doc && typeof doc.getElementById === "function") {
+            var hashMeta = doc.getElementById("genericui-build-hash");
+            if (hashMeta) {
+                var content = hashMeta.getAttribute("content");
+                if (content && String(content).replace(/^\s+|\s+$/g, "")) {
+                    return String(content).replace(/^\s+|\s+$/g, "");
+                }
+            }
+            var manifestLink = doc.getElementById("genericui-resources-manifest");
+            var href = manifestLink ? manifestLink.getAttribute("href") : "";
+            if (href && href.indexOf("?") !== -1) {
+                var queryHash = href.split("?")[1].split("#")[0];
+                if (queryHash) {
+                    return queryHash.slice(0, 12);
+                }
+            }
+        }
+        return "v1";
+    }
+
+    function openOfflineCacheSafe() {
+        if (!global.caches || typeof global.caches.open !== "function") {
+            return Promise.resolve(null);
+        }
+        var cacheName = "genericui-offline-" + resolveOfflineBuildHash();
+        try {
+            return global.caches.open(cacheName).catch(function () { return null; });
+        } catch (e) {
+            return Promise.resolve(null);
+        }
+    }
+
     function downloadWithProgress(url, minPct, maxPct, statusMessage, expectedBytes) {
         var resolvedStatus = normalizeStatusMessage(statusMessage);
         if (state.totalBytes <= 0) {
@@ -746,25 +780,8 @@
         }
 
         var absoluteUrl = resolveAbsoluteUrl(url);
-        return global.fetch(url, { credentials: "same-origin" }).then(function (response) {
-            if (!response.ok) {
-                var errContentType = response.headers ? response.headers.get("Content-Type") : "";
-                logDiagnostic("GET " + absoluteUrl + " -> " + response.status + " " + response.statusText + " (" + (errContentType || "no content-type") + ")");
-                throw createLoaderError(
-                    "HTTP " + response.status + " " + (response.statusText || "") + " while downloading " + absoluteUrl,
-                    null,
-                    {
-                        phase: resolvedStatus,
-                        requestedUrl: url,
-                        resolvedUrl: absoluteUrl,
-                        responseUrl: response.url,
-                        redirected: response.redirected,
-                        httpStatus: response.status,
-                        httpStatusText: response.statusText,
-                        contentType: errContentType
-                    }
-                );
-            }
+
+        function readResponseWithProgress(response) {
             var contentLengthHeader = response.headers ? response.headers.get("Content-Length") : null;
             var totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
             logDiagnostic("GET " + absoluteUrl + " -> " + response.status + " (" + (response.headers ? response.headers.get("Content-Type") : "?") + ", " + (totalBytes || "unknown") + " bytes)");
@@ -829,6 +846,46 @@
             }
 
             return pump();
+        }
+
+        return openOfflineCacheSafe().then(function (offlineCache) {
+            var matchPromise = (offlineCache && typeof offlineCache.match === "function")
+                ? offlineCache.match(url, { ignoreSearch: true }).catch(function () { return null; })
+                : Promise.resolve(null);
+            return matchPromise.then(function (cachedResponse) {
+                if (cachedResponse) {
+                    return readResponseWithProgress(cachedResponse);
+                }
+                return global.fetch(url, { credentials: "same-origin" }).then(function (response) {
+                    if (!response.ok) {
+                        var errContentType = response.headers ? response.headers.get("Content-Type") : "";
+                        logDiagnostic("GET " + absoluteUrl + " -> " + response.status + " " + response.statusText + " (" + (errContentType || "no content-type") + ")");
+                        throw createLoaderError(
+                            "HTTP " + response.status + " " + (response.statusText || "") + " while downloading " + absoluteUrl,
+                            null,
+                            {
+                                phase: resolvedStatus,
+                                requestedUrl: url,
+                                resolvedUrl: absoluteUrl,
+                                responseUrl: response.url,
+                                redirected: response.redirected,
+                                httpStatus: response.status,
+                                httpStatusText: response.statusText,
+                                contentType: errContentType
+                            }
+                        );
+                    }
+                    if (offlineCache && response.type !== "opaque" && typeof response.clone === "function") {
+                        try {
+                            var cacheClone = response.clone();
+                            var cleanUrl = url.split("?")[0].split("#")[0];
+                            offlineCache.put(cleanUrl || url, cacheClone).catch(function () {});
+                        } catch (cacheErr) {
+                        }
+                    }
+                    return readResponseWithProgress(response);
+                });
+            });
         }).catch(function (fetchErr) {
             if (fetchErr && fetchErr.genericUiContext) {
                 throw fetchErr;
@@ -1106,7 +1163,7 @@
                     var item = drawables[resName];
                     if (item && typeof item === "object") {
                         var itemPath = item.path ? String(item.path).replace(/^\.?\//, "") : "";
-                        var rec = (itemPath && (store[itemPath] || store["res/" + itemPath] || store["res://" + itemPath])) ||
+                        var rec = (itemPath && (store[itemPath] || store["app/" + itemPath] || store["res/" + itemPath] || store["res://" + itemPath])) ||
                             store["drawable/" + resName] ||
                             store[resName];
                         if (rec) {
@@ -1116,8 +1173,10 @@
                             }
                             if (itemPath) {
                                 store[itemPath] = rec;
-                                store["res/" + itemPath] = rec;
                                 store["res://" + itemPath] = rec;
+                                if (itemPath.indexOf("app/") !== 0 && itemPath.indexOf("gui/") !== 0 && itemPath.indexOf("res/") !== 0) {
+                                    store["app/" + itemPath] = rec;
+                                }
                             }
                             registerNameKeysInStore(store, "drawable", resName, rec);
                         }
@@ -1208,34 +1267,27 @@
             var cleanPath = path.replace(/^\.?\//, "").split("?")[0];
             store[cleanPath] = record;
             store["res://" + cleanPath] = record;
-            store["res/" + cleanPath] = record;
+            if (cleanPath.indexOf("app/") !== 0 && cleanPath.indexOf("gui/") !== 0 && cleanPath.indexOf("res/") !== 0) {
+                store["app/" + cleanPath] = record;
+            }
             var lastSlashIdx = cleanPath.lastIndexOf("/");
             var fileName = lastSlashIdx >= 0 ? cleanPath.substring(lastSlashIdx + 1) : cleanPath;
             if (fileName) {
                 if (!store[fileName]) store[fileName] = record;
-                if (!store["res/" + fileName]) store["res/" + fileName] = record;
-                if (!store["assets/drawable/" + fileName]) store["assets/drawable/" + fileName] = record;
-                if (!store["res/assets/drawable/" + fileName]) store["res/assets/drawable/" + fileName] = record;
-                if (!store["res://assets/drawable/" + fileName]) store["res://assets/drawable/" + fileName] = record;
+                if (!store["app/" + fileName]) store["app/" + fileName] = record;
                 if (!store["drawable/" + fileName]) store["drawable/" + fileName] = record;
                 if (!store["res://drawable/" + fileName]) store["res://drawable/" + fileName] = record;
             }
-            if (cleanPath.indexOf("res/") === 0) {
-                var strippedRes = cleanPath.substring(4);
-                if (strippedRes) {
-                    store[strippedRes] = record;
-                    store["res://" + strippedRes] = record;
-                }
-            } else if (cleanPath.indexOf("gui/") === 0) {
-                var strippedGui = cleanPath.substring(4);
-                if (strippedGui) {
-                    store[strippedGui] = record;
-                    store["res://" + strippedGui] = record;
+            if (cleanPath.indexOf("app/") === 0 || cleanPath.indexOf("gui/") === 0 || cleanPath.indexOf("res/") === 0) {
+                var strippedScoped = cleanPath.substring(4);
+                if (strippedScoped) {
+                    store[strippedScoped] = record;
+                    store["res://" + strippedScoped] = record;
                 }
             }
             var relForIdent = cleanPath
-                .replace(/^(?:res|gui)\//i, "")
-                .replace(/^assets\/drawable\//i, "")
+                .replace(/^(?:app|res|gui)\//i, "")
+                .replace(/^ext\/[^\/]+\/[^\/]+\//i, "")
                 .replace(/^(?:drawable|mipmap|icons|images)\//i, "");
             if (relForIdent && relForIdent.indexOf("/") !== -1) {
                 var relNoExt = relForIdent.replace(/\.[^.\/]+$/, "");
@@ -1345,11 +1397,14 @@
         if (store["res://" + clean]) {
             return store["res://" + clean];
         }
-        if (store["res/" + clean]) {
-            return store["res/" + clean];
+        if (store["app/" + clean]) {
+            return store["app/" + clean];
         }
         if (store["gui/" + clean]) {
             return store["gui/" + clean];
+        }
+        if (store["res/" + clean]) {
+            return store["res/" + clean];
         }
         return null;
     }
@@ -2201,15 +2256,42 @@
         return root;
     }
 
+    function unregisterLegacyServiceWorkers() {
+        if (!global.navigator || !("serviceWorker" in global.navigator)) {
+            return Promise.resolve();
+        }
+        var sw = global.navigator.serviceWorker;
+        if (!sw || typeof sw.getRegistrations !== "function") {
+            return Promise.resolve();
+        }
+        return sw.getRegistrations().then(function (regs) {
+            if (!Array.isArray(regs)) return;
+            var removals = [];
+            for (var i = 0; i < regs.length; i++) {
+                var reg = regs[i];
+                var url = (reg && reg.active && reg.active.scriptURL) ||
+                    (reg && reg.waiting && reg.waiting.scriptURL) ||
+                    (reg && reg.installing && reg.installing.scriptURL) ||
+                    "";
+                if (/\/(?:gui\/)?genericui-sw\.js(?:\?.*)?$/i.test(url) && typeof reg.unregister === "function") {
+                    removals.push(reg.unregister().catch(function () {}));
+                }
+            }
+            return Promise.all(removals);
+        }).catch(function () {});
+    }
+
     function registerServiceWorkerIfEnabled() {
         var doc = global.document;
         if (!doc || !global.navigator || !("serviceWorker" in global.navigator)) {
             return;
         }
         var manifestLink = typeof doc.getElementById === "function" ? doc.getElementById("genericui-web-manifest") : null;
-        if (manifestLink && global.navigator.serviceWorker && typeof global.navigator.serviceWorker.register === "function") {
+        var swMeta = typeof doc.getElementById === "function" ? doc.getElementById("genericui-sw-enabled") : null;
+        var isSwEnabled = Boolean(manifestLink) || Boolean(swMeta && swMeta.getAttribute("content") === "true");
+        if (isSwEnabled && global.navigator.serviceWorker && typeof global.navigator.serviceWorker.register === "function") {
             try {
-                var p = global.navigator.serviceWorker.register('./gui/genericui-sw.js');
+                var p = global.navigator.serviceWorker.register("./serviceworker.js");
                 if (p && typeof p.catch === "function") {
                     p.catch(function () {});
                 }
@@ -2222,7 +2304,7 @@
         applyInitialBrowserTheme();
         installGlobalErrorListeners();
         ensureRootContainer();
-        registerServiceWorkerIfEnabled();
+        unregisterLegacyServiceWorkers();
         var config = resolveLoaderConfig();
 
         updateProgress(0, STATUS_INITIALIZING);
@@ -2239,6 +2321,9 @@
                     updateProgress(afterResPct, STATUS_LOADING_APPLICATION);
                 }
                 return loadWasmPrimaryWithFallback(config);
+            })
+            .then(function () {
+                registerServiceWorkerIfEnabled();
             })
             .catch(function (err) {
                 showError(err, STATUS_ERROR);
