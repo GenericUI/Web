@@ -60,6 +60,7 @@ class WebApplicationImpl(
         if (templateEngine.cdnConfig.includeBootstrapIcons) {
             Resources.getStyleSheet(Resources.BOOTSTRAP_ICONS)?.let { WebStyleSheetManager.addStyleSheet(it, nativeApplication) }
         }
+        WebStyleSheetManager.mountRegisteredModuleAndThemeStyleSheets(nativeApplication)
     }
 
     internal fun attachTopMenuBar(menuBarDom: WebDomElement?) {

@@ -323,17 +323,141 @@ private external fun wasmRegisterWindowResize(onResize: (Int, Int) -> Unit)
     "}")
 private external fun wasmSchedulePostLayout(block: () -> Unit)
 
-@JsFun("(block) => { " +
+@JsFun("(callback) => { " +
     "if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') { " +
-    "  return window.requestAnimationFrame(() => block()) | 0; " +
-    "} return -1; }")
-private external fun wasmRequestAnimationFrame(block: () -> Unit): Int
+    "  return window.requestAnimationFrame((ts) => { " +
+    "    const ms = (typeof ts === 'number') ? ts : ((typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now()); " +
+    "    callback(ms); " +
+    "  }) | 0; " +
+    "} " +
+    "if (typeof setTimeout === 'function') { " +
+    "  const g = typeof globalThis !== 'undefined' ? globalThis : {}; " +
+    "  if (!g.__genericUiRafFallbacks) g.__genericUiRafFallbacks = new Map(); " +
+    "  const nextId = ((g.__genericUiNextRafId || 0) + 1) | 0; " +
+    "  const finalId = nextId > 0 ? nextId : 1; " +
+    "  g.__genericUiNextRafId = finalId; " +
+    "  const timer = setTimeout(() => { " +
+    "    g.__genericUiRafFallbacks.delete(finalId); " +
+    "    const ms = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now(); " +
+    "    callback(ms); " +
+    "  }, 16); " +
+    "  g.__genericUiRafFallbacks.set(finalId, timer); " +
+    "  return finalId; " +
+    "} " +
+    "return -1; }")
+private external fun wasmRequestAnimationFrameTimestamped(callback: (Double) -> Unit): Int
 
 @JsFun("(handle) => { " +
-    "if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') { " +
+    "if (handle <= 0) return false; " +
+    "if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function' && typeof window.cancelAnimationFrame === 'function') { " +
     "  window.cancelAnimationFrame(handle); return true; " +
-    "} return false; }")
+    "} " +
+    "const g = typeof globalThis !== 'undefined' ? globalThis : null; " +
+    "const map = g && g.__genericUiRafFallbacks; " +
+    "if (map && map.has(handle)) { " +
+    "  const timer = map.get(handle); " +
+    "  map.delete(handle); " +
+    "  if (typeof clearTimeout === 'function') clearTimeout(timer); " +
+    "  return true; " +
+    "} " +
+    "return false; }")
 private external fun wasmCancelAnimationFrame(handle: Int): Boolean
+
+@JsFun("(peer, cssProp, hasFrom, fromVal, toVal, durationMs, delayMs, timingCss, onComplete) => { " +
+    "try { " +
+    "  if (!peer) return false; " +
+    "  const camelProp = cssProp.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase()); " +
+    "  if (!peer.__genericUiActiveAnimations) peer.__genericUiActiveAnimations = {}; " +
+    "  const activeMap = peer.__genericUiActiveAnimations; " +
+    "  const prev = activeMap[camelProp]; " +
+    "  let resolvedFrom = hasFrom ? fromVal : null; " +
+    "  if (prev) { " +
+    "    try { " +
+    "      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') { " +
+    "        const cs = window.getComputedStyle(peer); " +
+    "        if (cs && cs[camelProp] !== undefined && cs[camelProp] !== '') resolvedFrom = String(cs[camelProp]); " +
+    "      } " +
+    "    } catch (_e) {} " +
+    "    delete activeMap[camelProp]; " +
+    "    try { if (typeof prev.cancel === 'function') prev.cancel(); } catch (_e) {} " +
+    "  } " +
+    "  const dur = durationMs > 0 ? durationMs : 0; " +
+    "  const del = delayMs > 0 ? delayMs : 0; " +
+    "  if (dur === 0 && del === 0) { " +
+    "    try { if (peer.style && typeof peer.style.setProperty === 'function') peer.style.setProperty(cssProp, toVal); } catch (_e) {} " +
+    "    onComplete(true); " +
+    "    return true; " +
+    "  } " +
+    "  if (typeof peer.animate === 'function') { " +
+    "    const kfTo = {}; kfTo[camelProp] = toVal; " +
+    "    const keyframes = (resolvedFrom !== null && resolvedFrom !== undefined && resolvedFrom !== '') " +
+    "      ? (() => { const kfFrom = {}; kfFrom[camelProp] = resolvedFrom; return [kfFrom, kfTo]; })() " +
+    "      : [kfTo]; " +
+    "    let settled = false; let safetyTimer = null; " +
+    "    const anim = peer.animate(keyframes, { duration: dur, delay: del, easing: timingCss || 'ease', fill: 'both' }); " +
+    "    const entry = { anim: anim, cancel: null }; " +
+    "    const settle = (commitFinal) => { " +
+    "      if (settled) return; settled = true; " +
+    "      if (safetyTimer !== null && typeof clearTimeout === 'function') { clearTimeout(safetyTimer); safetyTimer = null; } " +
+    "      if (activeMap[camelProp] === entry) delete activeMap[camelProp]; " +
+    "      if (commitFinal) { " +
+    "        try { if (peer.style && typeof peer.style.setProperty === 'function') peer.style.setProperty(cssProp, toVal); } catch (_e) {} " +
+    "        try { if (typeof anim.cancel === 'function') anim.cancel(); } catch (_e) {} " +
+    "      } " +
+    "      onComplete(commitFinal); " +
+    "    }; " +
+    "    entry.cancel = () => { " +
+    "      try { if (typeof anim.cancel === 'function') anim.cancel(); } catch (_e) {} " +
+    "      settle(false); " +
+    "    }; " +
+    "    anim.onfinish = () => settle(true); " +
+    "    anim.oncancel = () => settle(false); " +
+    "    activeMap[camelProp] = entry; " +
+    "    if (typeof setTimeout === 'function') { " +
+    "      safetyTimer = setTimeout(() => settle(true), dur + del + 120); " +
+    "    } " +
+    "    return true; " +
+    "  } " +
+    "  return false; " +
+    "} catch (_e) { return false; } " +
+    "}")
+private external fun wasmAnimateElementProperty(
+    peer: JsAny,
+    cssProp: String,
+    hasFrom: Boolean,
+    fromVal: String,
+    toVal: String,
+    durationMs: Int,
+    delayMs: Int,
+    timingCss: String,
+    onComplete: (Boolean) -> Unit
+): Boolean
+
+@JsFun("(peer, cssProp) => { " +
+    "try { " +
+    "  if (!peer || !peer.__genericUiActiveAnimations) return; " +
+    "  const camelProp = cssProp.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase()); " +
+    "  const entry = peer.__genericUiActiveAnimations[camelProp]; " +
+    "  if (entry) { " +
+    "    delete peer.__genericUiActiveAnimations[camelProp]; " +
+    "    if (typeof entry.cancel === 'function') entry.cancel(); " +
+    "  } " +
+    "} catch (_e) {} }")
+private external fun wasmCancelElementPropertyAnimation(peer: JsAny, cssProp: String)
+
+@JsFun("(peer) => { " +
+    "try { " +
+    "  if (!peer || !peer.__genericUiActiveAnimations) return; " +
+    "  const activeMap = peer.__genericUiActiveAnimations; " +
+    "  const keys = Object.keys(activeMap); " +
+    "  for (let i = 0; i < keys.length; i++) { " +
+    "    const k = keys[i]; " +
+    "    const entry = activeMap[k]; " +
+    "    delete activeMap[k]; " +
+    "    if (entry && typeof entry.cancel === 'function') entry.cancel(); " +
+    "  } " +
+    "} catch (_e) {} }")
+private external fun wasmCancelAllElementPropertyAnimations(peer: JsAny)
 
 @JsFun("(delayMs, block) => { " +
     "if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') { " +
@@ -429,6 +553,11 @@ private external fun wasmSetChecked(peer: JsAny, checked: Boolean)
     "}")
 private external fun wasmSetDisabled(peer: JsAny, disabled: Boolean)
 
+@JsFun("(peer) => { " +
+    "if (typeof document !== 'undefined' && document.activeElement === peer && typeof peer.blur === 'function') peer.blur(); " +
+    "}")
+private external fun wasmBlurElement(peer: JsAny)
+
 @JsFun("(peer, ro) => { peer.readOnly = ro; }")
 private external fun wasmSetReadOnly(peer: JsAny, readOnly: Boolean)
 
@@ -463,10 +592,15 @@ private external fun wasmSetScrollLeft(peer: JsAny, scrollLeft: Double)
     "  } " +
     "  const queryFocusables = (root) => { " +
     "    if (!root || typeof root.querySelectorAll !== 'function') return []; " +
-    "    const nodes = root.querySelectorAll('button:not([disabled]), [href], input:not([disabled]):not([type=\"hidden\"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"]):not([disabled])'); " +
+    "    const nodes = root.querySelectorAll('button:not([disabled]):not([tabindex=\"-1\"]), [href]:not([disabled]):not([tabindex=\"-1\"]), input:not([disabled]):not([type=\"hidden\"]):not([tabindex=\"-1\"]), select:not([disabled]):not([tabindex=\"-1\"]), textarea:not([disabled]):not([tabindex=\"-1\"]), [tabindex]:not([tabindex=\"-1\"]):not([disabled])'); " +
     "    const list = []; " +
     "    for (let j = 0; j < nodes.length; j++) { " +
     "      const el = nodes[j]; " +
+    "      const tabAttr = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : null; " +
+    "      if (tabAttr !== null && tabAttr !== undefined && tabAttr !== '') { " +
+    "        const parsedTab = parseInt(tabAttr, 10); " +
+    "        if (!isNaN(parsedTab) && parsedTab < 0) continue; " +
+    "      } " +
     "      if (el.offsetParent !== null || (typeof el.getClientRects === 'function' && el.getClientRects().length > 0)) list.push(el); " +
     "    } " +
     "    return list; " +
@@ -747,80 +881,6 @@ private external fun wasmAttachLazyViewportObserver(
     emitCb: (Double, Int, Int, Int, Int, Int) -> Unit
 )
 
-@JsFun("(containerEl, rangeEl, startCb, moveCb, endCb) => { " +
-    "try { " +
-    "  if (!containerEl || containerEl.__genericUiSeekBarScrubAttached) return; " +
-    "  containerEl.__genericUiSeekBarScrubAttached = true; " +
-    "  containerEl.style.touchAction = 'none'; " +
-    "  if (rangeEl && rangeEl.style) rangeEl.style.pointerEvents = 'none'; " +
-    "  const win = typeof window !== 'undefined' ? window : null; " +
-    "  let scrubbing = false; let activePointerId = null; let lastFraction = 0.0; let lastClientX = null; " +
-    "  const calcFraction = (ev) => { " +
-    "    const trackEl = (typeof containerEl.querySelector === 'function' ? containerEl.querySelector('.genericui-seekbar-track') : null) || containerEl; " +
-    "    const rect = typeof trackEl.getBoundingClientRect === 'function' ? trackEl.getBoundingClientRect() : null; " +
-    "    const w = (rect && rect.width > 0) ? rect.width : (trackEl.clientWidth || containerEl.clientWidth || 100); " +
-    "    const left = rect ? rect.left : 0; " +
-    "    const clientX = (ev && typeof ev.clientX === 'number') ? ev.clientX : null; " +
-    "    if (clientX === null) return lastFraction; " +
-    "    lastFraction = Math.max(0.0, Math.min(1.0, (clientX - left) / w)); " +
-    "    return lastFraction; " +
-    "  }; " +
-    "  const handleMove = (ev) => { " +
-    "    if (!scrubbing) return; " +
-    "    if (activePointerId !== null && ev && ev.pointerId !== undefined && ev.pointerId !== activePointerId) return; " +
-    "    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault(); " +
-    "    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation(); " +
-    "    if (ev && typeof ev.clientX === 'number') { " +
-    "      if (lastClientX === null || Math.abs(ev.clientX - lastClientX) > 0.5) { " +
-    "        lastClientX = ev.clientX; " +
-    "        lastFraction = calcFraction(ev); " +
-    "      } " +
-    "    } " +
-    "    moveCb(lastFraction); " +
-    "  }; " +
-    "  const finishScrub = (ev) => { " +
-    "    if (!scrubbing) return; " +
-    "    if (activePointerId !== null && ev && ev.pointerId !== undefined && ev.pointerId !== activePointerId) return; " +
-    "    scrubbing = false; const pid = activePointerId; activePointerId = null; " +
-    "    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation(); " +
-    "    try { if (typeof containerEl.releasePointerCapture === 'function' && pid !== null && pid !== undefined) containerEl.releasePointerCapture(pid); } catch (_e) {} " +
-    "    if (ev && typeof ev.clientX === 'number' && lastClientX !== null && Math.abs(ev.clientX - lastClientX) > 0.5) { " +
-    "      lastClientX = ev.clientX; " +
-    "      lastFraction = calcFraction(ev); " +
-    "    } " +
-    "    lastClientX = null; " +
-    "    endCb(lastFraction); " +
-    "  }; " +
-    "  containerEl.addEventListener('pointerdown', (ev) => { " +
-    "    if (ev.button !== undefined && ev.button !== 0) return; " +
-    "    scrubbing = true; activePointerId = ev.pointerId !== undefined ? ev.pointerId : null; " +
-    "    lastClientX = (ev && typeof ev.clientX === 'number') ? ev.clientX : null; " +
-    "    lastFraction = calcFraction(ev); " +
-    "    if (typeof ev.preventDefault === 'function') ev.preventDefault(); " +
-    "    if (typeof ev.stopPropagation === 'function') ev.stopPropagation(); " +
-    "    try { if (typeof containerEl.setPointerCapture === 'function' && ev.pointerId !== undefined) containerEl.setPointerCapture(ev.pointerId); } catch (_e) {} " +
-    "    startCb(lastFraction); " +
-    "  }); " +
-    "  containerEl.addEventListener('pointermove', handleMove); " +
-    "  containerEl.addEventListener('pointerup', finishScrub); " +
-    "  containerEl.addEventListener('pointercancel', finishScrub); " +
-    "  if (win) { " +
-    "    win.addEventListener('pointermove', handleMove, true); " +
-    "    win.addEventListener('mousemove', handleMove, true); " +
-    "    win.addEventListener('pointerup', finishScrub, true); " +
-    "    win.addEventListener('mouseup', finishScrub, true); " +
-    "    win.addEventListener('pointercancel', finishScrub, true); " +
-    "    win.addEventListener('blur', finishScrub); " +
-    "  } " +
-    "} catch (_e) {} }")
-private external fun wasmAttachSeekBarScrubbing(
-    containerPeer: JsAny,
-    rangePeer: JsAny?,
-    onScrubStart: (Double) -> Unit,
-    onScrubMove: (Double) -> Unit,
-    onScrubEnd: (Double) -> Unit
-)
-
 @JsFun("(onMove, onUp) => { " +
     "try { " +
     "  const win = typeof window !== 'undefined' ? window : null; " +
@@ -1044,6 +1104,9 @@ private external fun wasmRegisterStorageListener(
 
 @JsFun("() => { try { const h = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash : ''; return h.startsWith('#') ? h.substring(1) : h; } catch (e) { return ''; } }")
 private external fun wasmGetLocationHash(): String
+
+@JsFun("() => { try { return (typeof window !== 'undefined' && window.location && window.location.search) ? window.location.search : ''; } catch (e) { return ''; } }")
+private external fun wasmGetLocationSearch(): String
 
 @JsFun("(hash) => { try { if (typeof window !== 'undefined' && window.location) { window.location.hash = hash ? ('#' + hash) : ''; } } catch (e) {} }")
 private external fun wasmSetLocationHash(hash: String)
@@ -1895,6 +1958,12 @@ actual object WebBrowserDomBridge {
         return wasmTriggerClick(peer)
     }
 
+    actual fun blurDomElement(element: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer = element.browserPeer as? JsAny ?: return
+        wasmBlurElement(peer)
+    }
+
     actual fun registerWindowResize(onResize: (Int, Int) -> Unit) {
         if (!isBrowserEnvironment) return
         wasmRegisterWindowResize(onResize)
@@ -1905,19 +1974,52 @@ actual object WebBrowserDomBridge {
         wasmSchedulePostLayout(block)
     }
 
-    actual fun requestAnimationFrame(callback: () -> Unit): Int {
-        if (isBrowserEnvironment) {
-            val id = wasmRequestAnimationFrame(callback)
-            if (id >= 0) return id
-        }
-        return setTimeoutId(16, callback)
-    }
+    actual fun requestAnimationFrame(callback: () -> Unit): Int =
+        requestAnimationFrameTimestamped { _ -> callback() }
+
+    actual fun requestAnimationFrameTimestamped(callback: (Double) -> Unit): Int =
+        wasmRequestAnimationFrameTimestamped(callback)
 
     actual fun cancelAnimationFrame(handle: Int) {
-        if (handle < 0) return
-        if (!isBrowserEnvironment || !wasmCancelAnimationFrame(handle)) {
-            clearTimeoutId(handle)
-        }
+        if (handle <= 0) return
+        wasmCancelAnimationFrame(handle)
+    }
+
+    actual fun animateElementProperty(
+        element: WebDomElement,
+        property: String,
+        fromValue: String?,
+        toValue: String,
+        durationMs: Int,
+        delayMs: Int,
+        timingCss: String,
+        onComplete: (committed: Boolean) -> Unit
+    ): Boolean {
+        if (!isBrowserEnvironment) return false
+        val peer = element.browserPeer as? JsAny ?: return false
+        return wasmAnimateElementProperty(
+            peer = peer,
+            cssProp = property,
+            hasFrom = !fromValue.isNullOrEmpty(),
+            fromVal = fromValue ?: "",
+            toVal = toValue,
+            durationMs = durationMs.coerceAtLeast(0),
+            delayMs = delayMs.coerceAtLeast(0),
+            timingCss = timingCss,
+            onComplete = onComplete
+        )
+    }
+
+    actual fun cancelElementPropertyAnimation(element: WebDomElement, property: String) {
+        if (!isBrowserEnvironment) return
+        val peer = element.browserPeer as? JsAny ?: return
+        wasmCancelElementPropertyAnimation(peer, property)
+    }
+
+    actual fun cancelAllElementPropertyAnimations(element: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer = element.browserPeer as? JsAny ?: return
+        wasmCancelAllElementPropertyAnimations(peer)
     }
 
     actual fun scheduleTimeout(delayMs: Int, block: () -> Unit): Boolean =
@@ -2020,11 +2122,22 @@ actual object WebBrowserDomBridge {
     private val headlessHistoryEntries = mutableListOf<Triple<String, Int, String?>>()
     private var headlessHistoryCursor: Int = -1
     private var headlessCurrentHash: String = ""
+    private var headlessLocationSearch: String? = null
     private val headlessPopStateListeners = mutableListOf<(String, Int?, String?) -> Unit>()
 
     actual fun getLocationHash(): String {
         if (!isBrowserEnvironment) return headlessCurrentHash
         return wasmGetLocationHash()
+    }
+
+    actual fun getLocationSearch(): String {
+        headlessLocationSearch?.let { return it }
+        if (!isBrowserEnvironment) return ""
+        return wasmGetLocationSearch()
+    }
+
+    actual fun setHeadlessLocationSearch(search: String?) {
+        headlessLocationSearch = search
     }
 
     actual fun setLocationHash(hash: String) {
@@ -2464,22 +2577,6 @@ actual object WebBrowserDomBridge {
             }
             onViewportChanged(scrollOffsetPx, viewportExtentPx, measuredSpanPx, childCount)
         }
-    }
-
-    actual fun attachSeekBarScrubbing(
-        containerElement: WebDomElement,
-        rangeInputElement: WebDomElement,
-        onScrubStart: (fraction: Double) -> Unit,
-        onScrubMove: (fraction: Double) -> Unit,
-        onScrubEnd: (fraction: Double) -> Unit
-    ) {
-        if (!isBrowserEnvironment) {
-            attachHeadlessSeekBarScrubbing(containerElement, onScrubStart, onScrubMove, onScrubEnd)
-            return
-        }
-        val containerPeer = containerElement.browserPeer as? JsAny ?: return
-        val rangePeer = rangeInputElement.browserPeer as? JsAny
-        wasmAttachSeekBarScrubbing(containerPeer, rangePeer, onScrubStart, onScrubMove, onScrubEnd)
     }
 
     actual fun registerWindowKeyEvents(

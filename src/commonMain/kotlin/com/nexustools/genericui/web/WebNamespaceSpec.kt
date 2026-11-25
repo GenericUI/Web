@@ -32,6 +32,7 @@ object WebNamespaceSpec {
     val CUSTOM_COMPONENT_TAGS: Set<String> = linkedSetOf(
         "genericui:app",
         "genericui:component",
+        "genericui:composite",
         "genericui:fragment",
         "genericui:fragment-container",
         // Shell & Window Chrome
@@ -89,6 +90,7 @@ object WebNamespaceSpec {
         "genericui:well",
         "genericui:listgroup",
         "genericui:listgroupitem",
+        "genericui:styled-component",
         // Tabs
         "genericui:tabcontainer",
         "genericui:tab",
@@ -115,10 +117,10 @@ object WebNamespaceSpec {
         "genericui:radiogroup",
         "genericui:compoundunitinput",
         "genericui:filedropzone",
+        "genericui:styled-slider",
         // Rich Typography & Content
         "genericui:markdownview",
         "genericui:avatar",
-        "genericui:text-bubble",
         "genericui:masterdetailstepselect",
         "genericui:horizontalcarouselselector",
         // Feedback & Progress Indicators
@@ -192,9 +194,9 @@ object WebNamespaceSpec {
      * apply the proper block, flex, inline-flex, inline-block, or grid display behavior to
      * custom `genericui:<componentname>` elements before component classes/styles override them.
      */
-    const val DEFAULT_NAMESPACE_CSS: String = """genericui\:app, genericui\:component, genericui\:fragment, genericui\:fragment-container, genericui\:container, genericui\:styled-container, genericui\:box, genericui\:col, genericui\:scrollview, genericui\:stepscrollview, genericui\:aspectratiocontainer, genericui\:layered-container, genericui\:lazylist, genericui\:lazycolumn, genericui\:lazygrid, genericui\:lazygridtree, genericui\:treeview, genericui\:collapsiblepanel, genericui\:accordion, genericui\:accordionitem, genericui\:jumbotron, genericui\:well, genericui\:listgroupitem, genericui\:tabcontainer, genericui\:formgroup, genericui\:radiogroup, genericui\:markdownview, genericui\:alert, genericui\:toast, genericui\:skeletonplaceholder, genericui\:modal, genericui\:popover, genericui\:backdrop, genericui\:dialogwindow, genericui\:dockpanel, genericui\:panelwindow, genericui\:categorizedtreeview, genericui\:menuitem, genericui\:checkmenuitem, genericui\:radiomenuitem, genericui\:menuseparator, genericui\:contextmenu, genericui\:mdidesktop { display: block; box-sizing: border-box; }
+    const val DEFAULT_NAMESPACE_CSS: String = """genericui\:app, genericui\:component, genericui\:composite, genericui\:fragment, genericui\:fragment-container, genericui\:container, genericui\:styled-container, genericui\:styled-component, genericui\:styled-slider, genericui\:box, genericui\:col, genericui\:scrollview, genericui\:stepscrollview, genericui\:aspectratiocontainer, genericui\:layered-container, genericui\:lazylist, genericui\:lazycolumn, genericui\:lazygrid, genericui\:lazygridtree, genericui\:treeview, genericui\:collapsiblepanel, genericui\:accordion, genericui\:accordionitem, genericui\:jumbotron, genericui\:well, genericui\:listgroupitem, genericui\:tabcontainer, genericui\:formgroup, genericui\:radiogroup, genericui\:markdownview, genericui\:alert, genericui\:toast, genericui\:skeletonplaceholder, genericui\:modal, genericui\:popover, genericui\:backdrop, genericui\:dialogwindow, genericui\:dockpanel, genericui\:panelwindow, genericui\:categorizedtreeview, genericui\:menuitem, genericui\:checkmenuitem, genericui\:radiomenuitem, genericui\:menuseparator, genericui\:contextmenu, genericui\:mdidesktop { display: block; box-sizing: border-box; }
 genericui\:window, genericui\:menubar, genericui\:splitpane, genericui\:titlebar, genericui\:statusbar, genericui\:mdicontainer, genericui\:mdiwindow, genericui\:dockworkspace, genericui\:dockarea, genericui\:dockgroup, genericui\:row, genericui\:flexbox, genericui\:hstack, genericui\:vstack, genericui\:lazyrow, genericui\:card, genericui\:listgroup, genericui\:navbar, genericui\:nav, genericui\:sidenav, genericui\:bottomnavigationbar, genericui\:breadcrumb, genericui\:pagination, genericui\:stepper, genericui\:toolbar, genericui\:inputgroup, genericui\:compoundunitinput, genericui\:filedropzone, genericui\:masterdetailstepselect, genericui\:horizontalcarouselselector, genericui\:banner, genericui\:toastcontainer, genericui\:progressbar, genericui\:drawer, genericui\:bottomsheet { display: flex; box-sizing: border-box; }
-genericui\:toolpaletteitem, genericui\:colorswatchbox, genericui\:breadcrumbitem, genericui\:buttongroup, genericui\:avatar, genericui\:text-bubble { display: inline-flex; box-sizing: border-box; }
+genericui\:toolpaletteitem, genericui\:colorswatchbox, genericui\:breadcrumbitem, genericui\:buttongroup, genericui\:avatar { display: inline-flex; box-sizing: border-box; }
 genericui\:menu, genericui\:spacer, genericui\:tab, genericui\:closeabletab, genericui\:pinnedtab, genericui\:badgetab, genericui\:editabletab, genericui\:dropdown, genericui\:spinner, genericui\:tooltip { display: inline-block; box-sizing: border-box; }
 genericui\:toolpalette { display: grid; box-sizing: border-box; }"""
 
@@ -396,8 +398,11 @@ genericui\:contextmenu.dropdown-menu {
 
 /* Block GenericUI Custom Elements */
 genericui\:component,
+genericui\:composite,
 genericui\:container,
 genericui\:styled-container,
+genericui\:styled-component,
+genericui\:styled-slider,
 genericui\:box,
 genericui\:col,
 genericui\:aspectratiocontainer,
@@ -477,8 +482,7 @@ genericui\:toolpaletteitem,
 genericui\:colorswatchbox,
 genericui\:breadcrumbitem,
 genericui\:buttongroup,
-genericui\:avatar,
-genericui\:text-bubble {
+genericui\:avatar {
     display: inline-flex;
     box-sizing: border-box;
 }
@@ -525,7 +529,7 @@ genericui\:treeview {
     box-sizing: border-box;
 }
 
-/* LayeredContainer & TextBubble */
+/* LayeredContainer */
 .gui-layered-container,
 genericui\:layered-container {
     display: block;
@@ -558,22 +562,6 @@ genericui\:layered-container {
 
 .gui-layer-item.gui-layer-float > * {
     pointer-events: auto;
-}
-
-.gui-text-bubble,
-genericui\:text-bubble {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.2rem 0.55rem;
-    border-radius: 9999px;
-    background-color: rgba(15, 23, 42, 0.78);
-    color: #f8fafc;
-    font-size: 0.78rem;
-    font-weight: 600;
-    line-height: 1.2;
-    backdrop-filter: blur(4px);
-    box-sizing: border-box;
 }
 
 /* Splash Screen (#genericui-splash) */
@@ -676,6 +664,7 @@ genericui\:modal.modal,
         <!-- Core Base Component -->
         <element name="app" tag="genericui:app" componentClass="GenericUiApplication" category="core" display="block" role="application" description="Root GenericUI application viewport container."/>
         <element name="component" tag="genericui:component" componentClass="AbstractComponent" category="core" display="block" role="generic" description="Base GenericUI component element."/>
+        <element name="composite" tag="genericui:composite" componentClass="Composite" category="core" display="block" role="group" description="Self-contained multi-part UI component encapsulating internal styled primitives."/>
         <element name="fragment" tag="genericui:fragment" componentClass="Fragment" category="core" display="block" role="region" description="Modular lifecycle-aware UI fragment container."/>
         <element name="fragment-container" tag="genericui:fragment-container" componentClass="FragmentContainer" category="core" display="block" role="region" description="Host container mounting and transitioning Fragment instances."/>
 
@@ -759,6 +748,7 @@ genericui\:modal.modal,
         <element name="well" tag="genericui:well" componentClass="Well" category="surface" display="block" role="region" description="Inset bordered surface container."/>
         <element name="listgroup" tag="genericui:listgroup" componentClass="ListGroup" category="surface" display="flex" role="list" description="Bordered vertical list group of interactive or static items."/>
         <element name="listgroupitem" tag="genericui:listgroupitem" componentClass="ListGroupItem" category="surface" display="block" role="listitem" description="Individual item within a genericui:listgroup."/>
+        <element name="styled-component" tag="genericui:styled-component" componentClass="StyledComponent" category="surface" display="block" role="img" description="Stylesheet-driven non-container visual leaf component supporting full CSS styling."/>
 
         <!-- Tabs -->
         <element name="tabcontainer" tag="genericui:tabcontainer" componentClass="TabContainer" category="tabs" display="block" role="region" description="Multi-tab container with a navigation tab strip and tab content panes."/>
@@ -798,11 +788,11 @@ genericui\:modal.modal,
         <element name="radiogroup" tag="genericui:radiogroup" componentClass="RadioGroup" category="form" display="block" role="radiogroup" description="Mutually exclusive group of radio button options."/>
         <element name="compoundunitinput" tag="genericui:compoundunitinput" componentClass="CompoundUnitInput" category="form" display="flex" role="group" description="Numeric input paired with a unit selector (e.g., px, %, em, deg)."/>
         <element name="filedropzone" tag="genericui:filedropzone" componentClass="FileDropZone" category="form" display="flex" role="region" description="Drag-and-drop file upload target zone."/>
+        <element name="styled-slider" tag="genericui:styled-slider" componentClass="StyledSlider" category="form" display="block" role="slider" description="Stylesheet-driven composite range slider composing track, progress fill, and draggable knob."/>
 
         <!-- Rich Typography & Content -->
         <element name="markdownview" tag="genericui:markdownview" componentClass="MarkdownView" category="typography" display="block" role="document" description="Formatted Markdown document viewer."/>
         <element name="avatar" tag="genericui:avatar" componentClass="Avatar" category="content" display="inline-flex" role="img" description="Circular or rounded user/entity avatar with image or initials fallback."/>
-        <element name="text-bubble" tag="genericui:text-bubble" componentClass="TextBubble" category="content" display="inline-flex" role="status" description="Pill/bubble overlay control displaying an optional icon and text label."/>
         <element name="masterdetailstepselect" tag="genericui:masterdetailstepselect" componentClass="MasterDetailStepSelect" category="content" display="flex" role="region" description="Two-pane master category and detail item selector."/>
         <element name="horizontalcarouselselector" tag="genericui:horizontalcarouselselector" componentClass="HorizontalCarouselSelector" category="content" display="flex" role="region" description="Horizontal card carousel with previous/next selection controls."/>
 
@@ -837,7 +827,8 @@ genericui\:modal.modal,
             <attribute name="aria-modal" type="boolean" description="Whether the dialog blocks interaction with background content."/>
         </element>
     </elements>
-</namespaceSpec>"""
+</namespaceSpec>
+"""
 
     /**
      * SHA-1 hash of [DEFAULT_NAMESPACE_XML] used for `{{NAMESPACE_XML_URL}}?{{NAMESPACE_XML_HASH}}`.
@@ -904,7 +895,6 @@ genericui\:modal.modal,
         if ("modal-backdrop" in tokens) return "genericui:backdrop"
         if ("modal" in tokens) return "genericui:modal"
         if ("gui-layered-container" in tokens || "layered-container" in tokens) return "genericui:layered-container"
-        if ("gui-text-bubble" in tokens || "text-bubble" in tokens) return "genericui:text-bubble"
 
         for (token in tokens) {
             mapSingleClassToken(token)?.let { return it }
@@ -923,8 +913,11 @@ genericui\:modal.modal,
             "fragment", "genericui:fragment", "genericui-fragment" -> "genericui:fragment"
             "fragment-container", "fragmentcontainer", "genericui:fragment-container", "genericui-fragment-container" -> "genericui:fragment-container"
             "scrollfragment", "scroll-fragment", "genericui:scrollfragment", "genericui-scrollfragment", "genericui-scroll-fragment" -> "genericui:fragment"
+            "composite", "genericui:composite" -> "genericui:composite"
             "container", "container-fluid", "container-sm", "container-md", "container-lg", "container-xl", "container-xxl" -> "genericui:container"
             "styled-container", "styledcontainer", "genericui:styled-container" -> "genericui:styled-container"
+            "styled-component", "styledcomponent", "genericui:styled-component" -> "genericui:styled-component"
+            "styled-slider", "styledslider", "genericui:styled-slider" -> "genericui:styled-slider"
             "box" -> "genericui:box"
             "row" -> "genericui:row"
             "d-flex", "d-inline-flex", "flexbox" -> "genericui:flexbox"
@@ -973,7 +966,6 @@ genericui\:modal.modal,
             "filedropzone", "file-drop-zone" -> "genericui:filedropzone"
             "markdownview", "markdown-view", "markdown-body" -> "genericui:markdownview"
             "avatar" -> "genericui:avatar"
-            "text-bubble", "textbubble", "gui-text-bubble", "genericui:text-bubble" -> "genericui:text-bubble"
             "masterdetailstepselect", "master-detail-step-select" -> "genericui:masterdetailstepselect"
             "horizontalcarouselselector", "horizontal-carousel-selector" -> "genericui:horizontalcarouselselector"
             "alert" -> "genericui:alert"

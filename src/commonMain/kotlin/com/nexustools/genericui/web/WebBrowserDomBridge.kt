@@ -65,6 +65,7 @@ expect object WebBrowserDomBridge {
     fun isBrowserDarkMode(onSystemThemeChanged: ((Boolean) -> Unit)? = null): Boolean
 
     fun triggerClick(element: WebDomElement): Boolean
+    fun blurDomElement(element: WebDomElement)
     fun registerWindowResize(onResize: (Int, Int) -> Unit)
     fun registerWindowKeyEvents(
         onKeyDown: (com.nexustools.genericui.event.KeyEvent) -> Unit,
@@ -72,7 +73,20 @@ expect object WebBrowserDomBridge {
     )
     fun schedulePostLayoutPass(block: () -> Unit)
     fun requestAnimationFrame(callback: () -> Unit): Int
+    fun requestAnimationFrameTimestamped(callback: (Double) -> Unit): Int
     fun cancelAnimationFrame(handle: Int)
+    fun animateElementProperty(
+        element: WebDomElement,
+        property: String,
+        fromValue: String?,
+        toValue: String,
+        durationMs: Int,
+        delayMs: Int,
+        timingCss: String,
+        onComplete: (committed: Boolean) -> Unit
+    ): Boolean
+    fun cancelElementPropertyAnimation(element: WebDomElement, property: String)
+    fun cancelAllElementPropertyAnimations(element: WebDomElement)
     fun scheduleTimeout(delayMs: Int, block: () -> Unit): Boolean
     fun setTimeoutId(delayMs: Int, block: () -> Unit): Int
     fun setIntervalId(intervalMs: Int, block: () -> Unit): Int
@@ -102,6 +116,8 @@ expect object WebBrowserDomBridge {
 
     fun getLocationHash(): String
     fun setLocationHash(hash: String)
+    fun getLocationSearch(): String
+    fun setHeadlessLocationSearch(search: String?)
     fun historyPushState(routeHash: String, historyIndex: Int, title: String, stateJson: String?)
     fun historyReplaceState(routeHash: String, historyIndex: Int, title: String, stateJson: String?)
     fun historyBack(): Boolean
@@ -159,13 +175,6 @@ expect object WebBrowserDomBridge {
             measuredViewportSpanPx: Int,
             renderedChildCount: Int
         ) -> Unit
-    )
-    fun attachSeekBarScrubbing(
-        containerElement: WebDomElement,
-        rangeInputElement: WebDomElement,
-        onScrubStart: (fraction: Double) -> Unit,
-        onScrubMove: (fraction: Double) -> Unit,
-        onScrubEnd: (fraction: Double) -> Unit
     )
 
     fun setWebSplashStatus(statusText: String, type: BootstrapType = BootstrapType.NONE)
@@ -1207,11 +1216,13 @@ private fun isElementVisibleForFocus(element: WebDomElement): Boolean {
 
 private fun isFocusableDomElement(element: WebDomElement): Boolean {
     if (element.disabled || !isElementVisibleForFocus(element)) return false
-    val tag = element.tagName.lowercase()
+    if ((element.ownerNativeImpl as? WebBaseNativeImpl)?.isFocusable() == false) return false
     val tabIdx = element.getAttribute("tabindex")?.toIntOrNull()
     if (tabIdx != null) {
         return tabIdx >= 0
     }
+    if (element.tabIndex < 0) return false
+    val tag = element.tagName.lowercase()
     return when (tag) {
         "button", "select", "textarea" -> true
         "input" -> element.getAttribute("type")?.lowercase() != "hidden"
@@ -1388,82 +1399,17 @@ internal fun WebBrowserDomBridge.attachHeadlessOverscrollStretch(
     }
 }
 
-private var activeHeadlessSeekBarMove: ((com.nexustools.genericui.event.PointerEvent) -> Unit)? = null
-private var activeHeadlessSeekBarUp: ((com.nexustools.genericui.event.PointerEvent?) -> Unit)? = null
+private var activeHeadlessPointerCaptureMove: ((com.nexustools.genericui.event.PointerEvent) -> Unit)? = null
+private var activeHeadlessPointerCaptureUp: ((com.nexustools.genericui.event.PointerEvent?) -> Unit)? = null
 
-internal fun dispatchHeadlessSeekBarGlobalMove(event: com.nexustools.genericui.event.PointerEvent): Boolean {
-    val move = activeHeadlessSeekBarMove ?: return false
+internal fun dispatchHeadlessPointerCaptureMove(event: com.nexustools.genericui.event.PointerEvent): Boolean {
+    val move = activeHeadlessPointerCaptureMove ?: return false
     move(event)
     return true
 }
 
-internal fun dispatchHeadlessSeekBarGlobalUp(event: com.nexustools.genericui.event.PointerEvent?): Boolean {
-    val up = activeHeadlessSeekBarUp ?: return false
+internal fun dispatchHeadlessPointerCaptureUp(event: com.nexustools.genericui.event.PointerEvent?): Boolean {
+    val up = activeHeadlessPointerCaptureUp ?: return false
     up(event)
     return true
-}
-
-internal fun WebBrowserDomBridge.attachHeadlessSeekBarScrubbing(
-    containerElement: WebDomElement,
-    onScrubStart: (fraction: Double) -> Unit,
-    onScrubMove: (fraction: Double) -> Unit,
-    onScrubEnd: (fraction: Double) -> Unit
-) {
-    if (containerElement.getAttribute("data-seekbar-scrubbing-attached") == "true") return
-    containerElement.setAttribute("data-seekbar-scrubbing-attached", "true")
-    var scrubbing = false
-    var lastFraction = 0.0
-    var lastMoveEvent: com.nexustools.genericui.event.PointerEvent? = null
-
-    fun computeFraction(pe: com.nexustools.genericui.event.PointerEvent): Double {
-        val w = containerElement.clientWidth.takeIf { it > 0 } ?: 100
-        val relX = (pe.x - containerElement.offsetLeft.toFloat()).toDouble()
-        return (relX / w.toDouble()).coerceIn(0.0, 1.0)
-    }
-
-    fun handleMove(pe: com.nexustools.genericui.event.PointerEvent) {
-        if (scrubbing && lastMoveEvent !== pe) {
-            lastMoveEvent = pe
-            lastFraction = computeFraction(pe)
-            onScrubMove(lastFraction)
-        }
-    }
-
-    fun handleUp(pe: com.nexustools.genericui.event.PointerEvent?) {
-        if (scrubbing) {
-            scrubbing = false
-            activeHeadlessSeekBarMove = null
-            activeHeadlessSeekBarUp = null
-            val frac = if (pe != null) computeFraction(pe).also { lastFraction = it } else lastFraction
-            onScrubEnd(frac)
-        }
-    }
-
-    containerElement.addEventListener("pointerdown") { ev ->
-        val pe = ev as? com.nexustools.genericui.event.PointerEvent ?: return@addEventListener
-        if (pe.button != 0) return@addEventListener
-        activeHeadlessSeekBarUp?.invoke(pe)
-        scrubbing = true
-        lastMoveEvent = pe
-        lastFraction = computeFraction(pe)
-        activeHeadlessSeekBarMove = ::handleMove
-        activeHeadlessSeekBarUp = ::handleUp
-        onScrubStart(lastFraction)
-    }
-
-    containerElement.addEventListener("pointermove") { ev ->
-        if (!scrubbing) return@addEventListener
-        val pe = ev as? com.nexustools.genericui.event.PointerEvent ?: return@addEventListener
-        handleMove(pe)
-    }
-
-    containerElement.addEventListener("pointerup") { ev ->
-        if (!scrubbing) return@addEventListener
-        handleUp(ev as? com.nexustools.genericui.event.PointerEvent)
-    }
-
-    containerElement.addEventListener("pointercancel") { ev ->
-        if (!scrubbing) return@addEventListener
-        handleUp(ev as? com.nexustools.genericui.event.PointerEvent)
-    }
 }

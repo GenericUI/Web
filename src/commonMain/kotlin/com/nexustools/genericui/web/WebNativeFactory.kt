@@ -5,6 +5,7 @@ import com.nexustools.genericui.component.layout.LayoutFactory
 import com.nexustools.genericui.core.NativeFactory
 import com.nexustools.genericui.enums.bootstrap.BootstrapType
 import com.nexustools.genericui.enums.system.BackendTarget
+import com.nexustools.genericui.exception.RawSocketUnsupportedException
 import com.nexustools.genericui.image.ImageLoader
 import com.nexustools.genericui.nativeimpl.action.ButtonNativeImpl
 import com.nexustools.genericui.nativeimpl.action.DropdownNativeImpl
@@ -40,6 +41,7 @@ import com.nexustools.genericui.nativeimpl.tabs.TabContainerNativeImpl
 import com.nexustools.genericui.nativeimpl.tabs.TabNativeImpl
 import com.nexustools.genericui.nativeimpl.overlay.PopoverNativeImpl
 import com.nexustools.genericui.nativeimpl.shell.*
+import com.nexustools.genericui.nativeimpl.surface.StyledComponentNativeImpl
 import com.nexustools.genericui.nativeimpl.system.*
 import com.nexustools.genericui.nativeimpl.typography.MarkdownViewNativeImpl
 import com.nexustools.genericui.nativeimpl.typography.TextNativeImpl
@@ -134,6 +136,8 @@ class WebNativeFactory(
     override fun createContainer(classPrefix: String, tagName: String): ContainerNativeImpl<*> = WebContainerImpl(classPrefix, tagName)
     override fun createStyledContainer(classPrefix: String, tagName: String): StyledContainerNativeImpl<*> =
         WebStyledContainerImpl(classPrefix, tagName)
+    override fun createStyledComponent(classPrefix: String, tagName: String): StyledComponentNativeImpl<*> =
+        WebStyledComponentImpl(classPrefix, tagName)
     override fun createBookContainer(): BookContainerNativeImpl<*> = WebBookContainerImpl()
     override fun createScrollView(): ScrollViewNativeImpl<*> = WebScrollViewImpl()
     override fun createScrollView(tagName: String): ScrollViewNativeImpl<*> = WebScrollViewImpl(tagName.ifBlank { "genericui:scrollview" })
@@ -176,6 +180,7 @@ class WebNativeFactory(
     // System Services & Async I/O / Database
     override fun createUiThreadDispatcher(): UiThreadDispatcherNativeImpl = WebUiThreadDispatcherNativeImpl()
     override fun createUiTimerScheduler(): UiTimerNativeImpl = WebUiTimerImpl()
+    override fun createAnimationScheduler(): AnimationNativeImpl = WebAnimationNativeImpl()
     override fun createPermissionManager(): PermissionManagerNativeImpl = WebPermissionManagerImpl()
     override fun createSystemTray(): SystemTrayNativeImpl = WebSystemTrayImpl()
     override fun createNotificationManager(): NotificationManagerNativeImpl = WebNotificationManagerImpl()
@@ -203,9 +208,9 @@ class WebNativeFactory(
     override fun supportsUdp(): Boolean = false
     override fun supportsMulticastUdp(): Boolean = false
     override fun createTcpSocket(): TcpSocketNativeImpl =
-        throw UnsupportedOperationException("Raw TCP sockets are not supported on the Web backend.")
+        throw RawSocketUnsupportedException("tcp", backendTarget.displayName)
     override fun createUdpSocket(): UdpSocketNativeImpl =
-        throw UnsupportedOperationException("Raw UDP sockets are not supported on the Web backend.")
+        throw RawSocketUnsupportedException("udp", backendTarget.displayName)
     override fun createHttpClient(): HttpClientNativeImpl = WebHttpClientNativeImpl()
     override fun createWebSocket(): WebSocketNativeImpl = WebWebSocketNativeImpl()
 }

@@ -186,6 +186,16 @@ object WebCssStyleTranslator {
         CssProperty.TRANSFORM -> componentStyle.getTransform()?.toCssString()
         CssProperty.TRANSFORM_ORIGIN -> componentStyle.getTransformOrigin()?.toCssString()
         CssProperty.TRANSITION -> componentStyle.getTransitions()?.joinToString(", ") { it.toCssString() }
+        CssProperty.ANIMATION -> componentStyle.getAnimation()
+            ?: componentStyle.getAnimations()?.joinToString(", ") { it.toCssString() }
+        CssProperty.ANIMATION_NAME -> componentStyle.getAnimationName()
+        CssProperty.ANIMATION_DURATION -> componentStyle.getAnimationDuration()
+        CssProperty.ANIMATION_TIMING_FUNCTION -> componentStyle.getAnimationTimingFunction()
+        CssProperty.ANIMATION_DELAY -> componentStyle.getAnimationDelay()
+        CssProperty.ANIMATION_ITERATION_COUNT -> componentStyle.getAnimationIterationCount()
+        CssProperty.ANIMATION_DIRECTION -> componentStyle.getAnimationDirection()
+        CssProperty.ANIMATION_FILL_MODE -> componentStyle.getAnimationFillMode()
+        CssProperty.ANIMATION_PLAY_STATE -> componentStyle.getAnimationPlayState()
         CssProperty.FILTER -> componentStyle.getFilter()?.toCssString()
         CssProperty.BACKDROP_FILTER -> componentStyle.getBackdropFilter()?.toCssString()
     }
@@ -297,6 +307,17 @@ object WebCssStyleTranslator {
         val transitionStr = style.transitions?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.toCssString() }
             ?: style.transition
         putIfAbsent(CssProperty.TRANSITION, transitionStr)
+        val animationStr = style.animation
+            ?: style.animations?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.toCssString() }
+        putIfAbsent(CssProperty.ANIMATION, animationStr)
+        putIfAbsent(CssProperty.ANIMATION_NAME, style.animationName)
+        putIfAbsent(CssProperty.ANIMATION_DURATION, style.animationDuration)
+        putIfAbsent(CssProperty.ANIMATION_TIMING_FUNCTION, style.animationTimingFunction)
+        putIfAbsent(CssProperty.ANIMATION_DELAY, style.animationDelay)
+        putIfAbsent(CssProperty.ANIMATION_ITERATION_COUNT, style.animationIterationCount)
+        putIfAbsent(CssProperty.ANIMATION_DIRECTION, style.animationDirection)
+        putIfAbsent(CssProperty.ANIMATION_FILL_MODE, style.animationFillMode)
+        putIfAbsent(CssProperty.ANIMATION_PLAY_STATE, style.animationPlayState)
         putIfAbsent(CssProperty.FILTER, style.filter?.toCssString())
         putIfAbsent(CssProperty.BACKDROP_FILTER, style.backdropFilter?.toCssString())
     }

@@ -2,6 +2,7 @@ package com.nexustools.genericui.web
 
 import com.nexustools.genericui.component.system.PreferenceStore
 import com.nexustools.genericui.core.GenericUI
+import com.nexustools.genericui.exception.RawSocketUnsupportedException
 import com.nexustools.genericui.image.ImageBuffer
 import com.nexustools.genericui.image.ImageLoader
 import com.nexustools.genericui.image.PixelFormat
@@ -353,11 +354,11 @@ class WebAsyncIoDatabaseAndNetTest {
         assertFalse(Network.supportsUdp())
         assertFalse(Network.supportsMulticastUdp())
 
-        assertFailsWith<UnsupportedOperationException> { factory.createTcpSocket() }
-        assertFailsWith<UnsupportedOperationException> { factory.createUdpSocket() }
-        assertFailsWith<UnsupportedOperationException> { Network.openTcpSocket() }
-        assertFailsWith<UnsupportedOperationException> { Network.openTcpSocket("127.0.0.1", 8080) }
-        assertFailsWith<UnsupportedOperationException> { Network.openUdpSocket() }
+        assertFailsWith<RawSocketUnsupportedException> { factory.createTcpSocket() }
+        assertFailsWith<RawSocketUnsupportedException> { factory.createUdpSocket() }
+        assertFailsWith<RawSocketUnsupportedException> { Network.openTcpSocket() }
+        assertFailsWith<RawSocketUnsupportedException> { Network.openTcpSocket("127.0.0.1", 8080) }
+        assertFailsWith<RawSocketUnsupportedException> { Network.openUdpSocket() }
 
         // Verify WebHttpClientNativeImpl, WebHttpConnectionNativeImpl, WebHttpRequestNativeImpl, WebHttpResponseNativeImpl via HttpClient
         val httpClient = HttpClient()

@@ -288,4 +288,133 @@ class WebStyleBootstrapAndThemeTest {
         assertTrue(css.contains(".text-primary"))
         assertTrue(css.contains(".border-primary"))
     }
+
+    @Test
+    fun testWebStyledComponentCompositeSliderAnimationAndCompiledModuleStyleMounting() {
+        WebStyleSheetManager.clear()
+        WebBrowserDomBridge.clearPreloadedResources()
+        com.nexustools.genericui.style.css.StyleSheetRegistry.clear()
+        com.nexustools.genericui.style.theme.ThemeStyleSheetRegistry.clear()
+        val factory = WebNativeFactory()
+        com.nexustools.genericui.core.GenericUI.activeFactory = factory
+
+        // 1. Register a compiled module style.scss (with rawCss = "" and @keyframes) + mount gui/genericui-theme.css
+        val compiledModuleCss = CssStyleSheet(
+            keyframes = mapOf(
+                "fadeSlideOut" to mapOf(
+                    "0%" to mapOf("opacity" to "1", "transform" to "translateY(0px)"),
+                    "100%" to mapOf("opacity" to "0", "transform" to "translateY(8px)")
+                )
+            ),
+            isPrecompiled = true
+        )
+        val compiledSheet = object : PrecompiledStyleSheet {
+            override val name: String = "module_test_style"
+            override val styleSheet: CssStyleSheet = compiledModuleCss
+            override val rawCss: String = ""
+            override val cssResourcePath: String = "gui/ext/test/styles/style.css"
+        }
+        com.nexustools.genericui.style.css.StyleSheetRegistry.register(compiledSheet)
+
+        val appImpl = factory.createApplication() as WebApplicationImpl
+        appImpl.addStyleSheet(object : PrecompiledStyleSheet {
+            override val name: String = "genericui-theme"
+            override val styleSheet: CssStyleSheet = CssStyleSheet.empty()
+            override val rawCss: String = ""
+            override val cssResourcePath: String = "genericui-theme.css"
+        })
+        val activeHrefs = WebStyleSheetManager.getActiveStyleSheetHrefs()
+        assertTrue(activeHrefs.contains("gui/genericui-theme.css"))
+        val decodedMountedCss = activeHrefs
+            .filter { com.nexustools.genericui.res.DataUrlCodec.isDataUrl(it) }
+            .mapNotNull { com.nexustools.genericui.res.DataUrlCodec.decodeUtf8Text(it) }
+        assertTrue(
+            decodedMountedCss.any {
+                it.contains("@keyframes fadeSlideOut") && it.contains("translateY(8px)")
+            },
+            "Expected compiled module style.scss @keyframes to mount in <head>"
+        )
+
+        // 2. Verify StyledComponent & StyledSlider (Composite backed by WebStyledContainerImpl)
+        val styledComp = com.nexustools.genericui.component.surface.StyledComponent("custom-swatch")
+        styledComp.getStyle().apply {
+            setOpacity(0.75f)
+            setCursor(com.nexustools.genericui.enums.css.CssCursor.NONE)
+            setPointerEvents(com.nexustools.genericui.enums.css.CssPointerEvents.NONE)
+            setAnimation("fadeSlideOut 250ms ease-out forwards")
+            setBackdropFilter(com.nexustools.genericui.style.css.CssFilter.blur(CssLength.px(6f)))
+        }
+        val slider = com.nexustools.genericui.component.form.StyledSlider(value = 0.5, min = 0.0, max = 1.0)
+        val window = com.nexustools.genericui.component.shell.Window("Composite Web Test")
+        window.addChild(styledComp)
+        window.addChild(slider)
+        window.show(factory)
+
+        val compImpl = styledComp.nativeImpl as? WebStyledComponentImpl
+        assertNotNull(compImpl)
+        assertEquals("genericui:styled-component", compImpl.nativeWidget.tagName)
+        assertEquals("0.75", compImpl.nativeWidget.getStyle("opacity"))
+        assertEquals("none", compImpl.nativeWidget.getStyle("cursor"))
+        assertEquals("none", compImpl.nativeWidget.getStyle("pointer-events"))
+        assertEquals("fadeSlideOut 250ms ease-out forwards", compImpl.nativeWidget.getStyle("animation"))
+        assertEquals("blur(6px)", compImpl.nativeWidget.getStyle("backdrop-filter"))
+        assertTrue(compImpl.nativeWidget.hasPointerEventsDisabled())
+
+        // Verify pointer-events: none blocks clicks cleanly in headless WebDomElement
+        var clickedCount = 0
+        styledComp.onClick = { clickedCount++ }
+        compImpl.nativeWidget.dispatchEvent("click")
+        assertEquals(0, clickedCount)
+
+        // Verify StyledComponent hover visuals override and restore cleanly
+        compImpl.setStyledVisuals(
+            com.nexustools.genericui.style.css.StyledVisualSpec(
+                backgroundColor = RgbaColor(10, 20, 30),
+                borderRadiusPx = 4f
+            )
+        )
+        compImpl.setHoverVisuals(
+            com.nexustools.genericui.style.css.StyledVisualSpec(
+                backgroundColor = RgbaColor(40, 50, 60),
+                boxShadowColor = RgbaColor(0, 0, 0, 128),
+                boxShadowBlurPx = 8f
+            )
+        )
+        compImpl.setHoveredState(true)
+        assertEquals("rgb(40, 50, 60)", compImpl.nativeWidget.getStyle("background-color"))
+        assertNotNull(compImpl.nativeWidget.getStyle("box-shadow"))
+        compImpl.setHoveredState(false)
+        assertEquals("rgb(10, 20, 30)", compImpl.nativeWidget.getStyle("background-color"))
+        assertNull(compImpl.nativeWidget.getStyle("box-shadow"))
+
+        // Verify StyledSlider realizes as <genericui:styled-slider> backed by WebStyledContainerImpl with 3 sealed DOM children
+        val sliderImpl = slider.nativeImpl as? WebStyledContainerImpl
+        assertNotNull(sliderImpl)
+        assertEquals("genericui:styled-slider", sliderImpl.nativeWidget.tagName)
+        assertEquals(3, sliderImpl.nativeWidget.children.size)
+        assertEquals("button", sliderImpl.nativeWidget.children[0].tagName)
+        assertEquals("genericui:styled-component", sliderImpl.nativeWidget.children[1].tagName)
+        assertEquals("button", sliderImpl.nativeWidget.children[2].tagName)
+
+        // 3. Verify WebCssStyleTranslator translates animation & pointer-events & cursor
+        val animDecls = com.nexustools.genericui.web.style.WebCssStyleTranslator.toInlineCssDeclarations(
+            com.nexustools.genericui.style.css.ComponentStyle().apply {
+                setAnimationName("pulseGlow")
+                setAnimationDuration("1s")
+                setAnimationIterationCount("infinite")
+                setCursor(com.nexustools.genericui.enums.css.CssCursor.NONE)
+            }
+        )
+        assertEquals("pulseGlow" to false, animDecls["animation-name"])
+        assertEquals("1s" to false, animDecls["animation-duration"])
+        assertEquals("infinite" to false, animDecls["animation-iteration-count"])
+        assertEquals("none" to false, animDecls["cursor"])
+
+        // Cleanup
+        assertTrue(appImpl.nativeApplication.children.none { it.tagName in setOf("link", "style", "script") })
+        com.nexustools.genericui.core.GenericUI.activeFactory = null
+        com.nexustools.genericui.style.css.StyleSheetRegistry.clear()
+        WebStyleSheetManager.clear()
+        WebBrowserDomBridge.clearPreloadedResources()
+    }
 }

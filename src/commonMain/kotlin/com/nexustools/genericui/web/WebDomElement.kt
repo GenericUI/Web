@@ -348,19 +348,28 @@ class WebDomElement(val tagName: String) {
         return false
     }
 
+    internal fun hasPointerEventsDisabled(): Boolean {
+        val pe = getStyle("pointer-events")?.trim()?.lowercase()
+        if (pe == "none") return true
+        return "pe-none" in userClassList || "pe-none" in backingEnumClassList
+    }
+
     internal fun hasActiveClickListener(): Boolean {
         val baseImpl = ownerNativeImpl as? WebBaseNativeImpl
         if (baseImpl != null && baseImpl.hasClickListener()) return true
+        if (baseImpl != null && baseImpl.hasPointerDownListener()) return true
         val clickListeners = listeners["click"]
         if (baseImpl == null && !clickListeners.isNullOrEmpty()) return true
         if ((clickListeners?.size ?: 0) > 1) return true
+        if (!listeners["pointerdown"].isNullOrEmpty() || !listeners["mousedown"].isNullOrEmpty()) return true
+        if (attributes["role"] == "slider") return true
         if (com.nexustools.genericui.event.PopupMouseCaptureManager.isPopupRoot(this)) return true
-        if ("genericui-seekbar" in userClassList || "genericui-seekbar" in backingEnumClassList) return true
         return tagName.lowercase() in INTERACTIVE_CLICK_TAGS
     }
 
     internal fun dispatchFromBrowser(type: String, payload: Any? = null) {
         if (disabled && type in DISABLED_BLOCKED_EVENTS) return
+        if (hasPointerEventsDisabled() && type in POINTER_BLOCKED_EVENTS) return
         if (!WebBrowserDomBridge.isBrowserEnvironment) {
             val pe = payload as? com.nexustools.genericui.event.PointerEvent
             val px = pe?.x ?: Float.NaN
@@ -390,6 +399,9 @@ class WebDomElement(val tagName: String) {
 
     fun setAttribute(name: String, value: String) {
         attributes[name] = value
+        if (name.equals("tabindex", ignoreCase = true)) {
+            value.toIntOrNull()?.let { tabIndex = it }
+        }
         WebBrowserDomBridge.syncAttribute(this, name, value)
     }
 
@@ -397,6 +409,9 @@ class WebDomElement(val tagName: String) {
 
     fun removeAttribute(name: String) {
         attributes.remove(name)
+        if (name.equals("tabindex", ignoreCase = true)) {
+            tabIndex = 0
+        }
         WebBrowserDomBridge.syncAttribute(this, name, null)
     }
 
@@ -459,6 +474,7 @@ class WebDomElement(val tagName: String) {
 
     fun dispatchEvent(type: String, payload: Any? = null) {
         if (disabled && type in DISABLED_BLOCKED_EVENTS) return
+        if (hasPointerEventsDisabled() && type in POINTER_BLOCKED_EVENTS) return
         val pe = payload as? com.nexustools.genericui.event.PointerEvent
         val px = pe?.x ?: Float.NaN
         val py = pe?.y ?: Float.NaN
@@ -489,14 +505,14 @@ class WebDomElement(val tagName: String) {
         when (type) {
             "pointermove", "mousemove" -> {
                 if (pe != null) {
-                    dispatchHeadlessSeekBarGlobalMove(pe)
+                    dispatchHeadlessPointerCaptureMove(pe)
                     if (com.nexustools.genericui.event.PointerDragManager.isDragging) {
                         com.nexustools.genericui.event.PointerDragManager.notifyGlobalPointerMove(pe)
                     }
                 }
             }
             "pointerup", "mouseup", "pointercancel" -> {
-                dispatchHeadlessSeekBarGlobalUp(pe)
+                dispatchHeadlessPointerCaptureUp(pe)
                 if (com.nexustools.genericui.event.PointerDragManager.isDragging) {
                     if (pe != null) {
                         com.nexustools.genericui.event.PointerDragManager.notifyGlobalPointerUp(pe)
@@ -689,6 +705,22 @@ class WebDomElement(val tagName: String) {
             "contextmenu",
             "keydown",
             "keyup"
+        )
+
+        private val POINTER_BLOCKED_EVENTS = setOf(
+            "mouseenter",
+            "mouseover",
+            "mouseleave",
+            "pointerdown",
+            "mousedown",
+            "pointermove",
+            "mousemove",
+            "pointerup",
+            "mouseup",
+            "click",
+            "dblclick",
+            "contextmenu",
+            "wheel"
         )
     }
 }

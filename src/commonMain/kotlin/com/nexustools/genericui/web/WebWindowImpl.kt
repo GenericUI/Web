@@ -67,6 +67,7 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
         WebBrowserDomBridge.getViewportHeight(800)
     )
     private var minWindowSize: Size? = null
+    private var explicitWindowSizeSet: Boolean = false
     private var windowState: WindowState = WindowState.NORMAL
     private var stateBeforeFullscreen: WindowState = WindowState.NORMAL
     private var fullscreenFlag: Boolean = false
@@ -421,7 +422,10 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
 
     override fun setWindowSize(size: Size) {
         val isModalWin = isNonMainModalWindow || nativeWidget.getAttribute("data-tool-modal") == "true"
-        val baseSize = if (WebBrowserDomBridge.isBrowserEnvironment && !isModalWin) {
+        val baseSize = if (size.width > 0 && size.height > 0) {
+            explicitWindowSizeSet = true
+            size
+        } else if (WebBrowserDomBridge.isBrowserEnvironment && !isModalWin) {
             Size(
                 WebBrowserDomBridge.getViewportWidth(size.width),
                 WebBrowserDomBridge.getViewportHeight(size.height)
@@ -775,7 +779,8 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
         val vw = WebBrowserDomBridge.getViewportWidth(windowSize.width)
         val vh = WebBrowserDomBridge.getViewportHeight(windowSize.height)
         if (!isNonMainModalWindow) {
-            val resolved = clampSizeForState(Size(vw, vh))
+            val targetBase = if (explicitWindowSizeSet) windowSize else Size(vw, vh)
+            val resolved = clampSizeForState(targetBase)
             windowSize = resolved
             nativeWidget.clientWidth = resolved.width
             nativeWidget.clientHeight = resolved.height

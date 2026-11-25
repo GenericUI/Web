@@ -23,35 +23,15 @@ class WebStyledButtonImpl(
     private var hoveredFlag: Boolean = false
     private var focusedFlag: Boolean = false
     private var activePressedFlag: Boolean = false
+    private val appliedVisualKeys = linkedSetOf<String>()
 
     init {
         nativeWidget.setAttribute("data-styled-button", "true")
-        nativeWidget.addEventListener("mouseenter") {
-            if (isEnabled()) {
-                setHoveredState(true)
-            }
-        }
-        nativeWidget.addEventListener("mouseleave") {
-            setHoveredState(false)
-            if (activePressedFlag) {
-                setActivePressedState(false)
-            }
-        }
-        nativeWidget.addEventListener("focus") {
-            if (isEnabled()) {
-                setFocusedState(true)
-            }
-        }
-        nativeWidget.addEventListener("blur") {
-            setFocusedState(false)
-        }
-        nativeWidget.addEventListener("pointerdown") {
-            if (isEnabled()) {
-                setActivePressedState(true)
-            }
-        }
-        nativeWidget.addEventListener("pointerup") {
-            setActivePressedState(false)
+        WebStyledVisualUtil.attachInteractiveStateListeners(this) {
+            nativeWidget.setAttribute("data-hovered", isHoveredState().toString())
+            nativeWidget.setAttribute("data-focused", isFocusedState().toString())
+            nativeWidget.setAttribute("data-active-pressed", isActivePressedState().toString())
+            syncActiveVisualsToDom()
         }
     }
 
@@ -67,7 +47,7 @@ class WebStyledButtonImpl(
     override fun isHoveredState(): Boolean = if (!isEnabled()) false else hoveredFlag
 
     override fun setFocusedState(focused: Boolean) {
-        val coerced = if (!isEnabled()) false else focused
+        val coerced = if (!isEnabled() || !isFocusable()) false else focused
         if (focusedFlag != coerced) {
             focusedFlag = coerced
             nativeWidget.setAttribute("data-focused", coerced.toString())
@@ -75,7 +55,7 @@ class WebStyledButtonImpl(
         }
     }
 
-    override fun isFocusedState(): Boolean = if (!isEnabled()) false else focusedFlag
+    override fun isFocusedState(): Boolean = if (!isEnabled() || !isFocusable()) false else focusedFlag
 
     override fun setActivePressedState(active: Boolean) {
         val coerced = if (!isEnabled()) false else active
@@ -147,54 +127,13 @@ class WebStyledButtonImpl(
     }
 
     private fun syncActiveVisualsToDom() {
-        val effective = resolveCurrentVisuals()
-        effective.backgroundColor?.let {
-            nativeWidget.setStyle("background-color", it.toCssRgbaString())
-        }
-        if (effective.backgroundGradient != null) {
-            nativeWidget.setStyle("background-image", effective.backgroundGradient.toCssString())
-        } else if (baseVisualsState.backgroundGradient != null && effective.backgroundColor != null) {
-            nativeWidget.setStyle("background-image", "none")
-        }
-        effective.textColor?.let {
-            nativeWidget.setStyle("color", it.toCssRgbaString())
-        }
-        if (effective.hasBorder) {
-            nativeWidget.setStyle("border-width", "${effective.borderWidthPx ?: 1f}px")
-            nativeWidget.setStyle("border-style", (effective.borderStyle?.cssValue ?: "solid"))
-            effective.borderColor?.let {
-                nativeWidget.setStyle("border-color", it.toCssRgbaString())
-            }
-        } else if (effective.borderWidthPx != null && effective.borderWidthPx <= 0f) {
-            nativeWidget.setStyle("border", "none", true)
-            nativeWidget.setStyle("border-width", "0px", true)
-        }
-        effective.borderRadiusPx?.let {
-            nativeWidget.setStyle("border-radius", "${it}px")
-        }
-        effective.opacity?.let {
-            nativeWidget.setStyle("opacity", it.toString())
-        }
-        effective.padding?.let { pad ->
-            nativeWidget.setStyle("padding", "${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px")
-        }
-        if (focusedFlag && effective.hasFocusRing) {
-            val ringW = effective.focusRingWidthPx ?: 2f
-            val ringColor = effective.focusRingColor!!.toCssRgbaString()
-            nativeWidget.setStyle("outline", "${ringW}px solid $ringColor")
-            nativeWidget.setStyle("outline-offset", "1px")
-        } else if (!focusedFlag && (focusVisualsState?.hasFocusRing == true || baseVisualsState.hasFocusRing)) {
-            nativeWidget.setStyle("outline", "none")
-        }
-        if (effective.boxShadowColor != null && (effective.boxShadowBlurPx ?: 0f) > 0f) {
-            nativeWidget.setStyle(
-                "box-shadow",
-                "0px 2px ${effective.boxShadowBlurPx}px ${effective.boxShadowColor.toCssRgbaString()}"
-            )
-        }
-        WebBackdropFilterUtil.applyToElement(nativeWidget, effective)
-        effective.filter?.let {
-            nativeWidget.setStyle("filter", it.toCssString())
-        }
+        WebStyledVisualUtil.applyStyledVisualsToDom(
+            impl = this,
+            appliedVisualKeys = appliedVisualKeys,
+            effective = resolveCurrentVisuals(),
+            baseVisuals = baseVisualsState,
+            focusVisuals = focusVisualsState,
+            isFocused = focusedFlag
+        )
     }
 }

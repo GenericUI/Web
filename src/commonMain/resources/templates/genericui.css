@@ -193,8 +193,11 @@ genericui\:contextmenu.dropdown-menu {
 
 /* Block GenericUI Custom Elements */
 genericui\:component,
+genericui\:composite,
 genericui\:container,
 genericui\:styled-container,
+genericui\:styled-component,
+genericui\:styled-slider,
 genericui\:box,
 genericui\:col,
 genericui\:aspectratiocontainer,
@@ -274,8 +277,7 @@ genericui\:toolpaletteitem,
 genericui\:colorswatchbox,
 genericui\:breadcrumbitem,
 genericui\:buttongroup,
-genericui\:avatar,
-genericui\:text-bubble {
+genericui\:avatar {
     display: inline-flex;
     box-sizing: border-box;
 }
@@ -322,7 +324,7 @@ genericui\:treeview {
     box-sizing: border-box;
 }
 
-/* LayeredContainer & TextBubble */
+/* LayeredContainer */
 .gui-layered-container,
 genericui\:layered-container {
     display: block;
@@ -355,22 +357,6 @@ genericui\:layered-container {
 
 .gui-layer-item.gui-layer-float > * {
     pointer-events: auto;
-}
-
-.gui-text-bubble,
-genericui\:text-bubble {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.2rem 0.55rem;
-    border-radius: 9999px;
-    background-color: rgba(15, 23, 42, 0.78);
-    color: #f8fafc;
-    font-size: 0.78rem;
-    font-weight: 600;
-    line-height: 1.2;
-    backdrop-filter: blur(4px);
-    box-sizing: border-box;
 }
 
 /* Splash Screen (#genericui-splash) */

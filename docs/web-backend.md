@@ -1,6 +1,6 @@
 # `:web` Backend Architecture (`jsMain` & `wasmJsMain`)
 
-> **Module Guide**: [**`:web` (`../README.md`)**](../README.md) | **Related**: [`wasm-js-loader-and-splash.md`](wasm-js-loader-and-splash.md) · [`../../docs/backends.md`](../../docs/backends.md)
+> **Module Guide**: [**`:web` (`../README.md`)**](../README.md) | **Related**: [`wasm-js-loader-and-splash.md`](wasm-js-loader-and-splash.md) · [`../../docs/scss-and-styling.md`](../../docs/scss-and-styling.md) · [`../../docs/backends.md`](../../docs/backends.md)
 
 ## Overview
 `:web` implements GenericUI's complete widget, container, dialog, window, styling, navigation history, CSS `backdrop-filter`, Service Worker bridge, and IndexedDB/Fetch system contract for browsers using Kotlin/Wasm (`wasmJsMain`) and Kotlin/JS IR (`jsMain`) directly atop `:common`.
@@ -24,7 +24,8 @@ web/
 │   ├── WebBaseNativeImpl.kt            # Base web widget (ComponentStyle, ComponentBootstrap, CssCustomCursor)
 │   ├── WebBaseContainerNativeImpl.kt   # Base web container
 │   ├── WebStyledButtonImpl.kt          # Custom-styled button wiring WebBackdropFilterUtil + stateful CSS
-│   ├── WebStyledContainerImpl.kt       # Custom-styled container wiring WebBackdropFilterUtil (TextBubble excluded)
+│   ├── WebStyledComponentImpl.kt       # Pure stylesheet-driven non-container visual leaf (StyledComponentNativeImpl)
+│   ├── WebStyledContainerImpl.kt       # Custom-styled container wiring WebBackdropFilterUtil (also backs Composite / StyledSlider)
 │   ├── WebWindowImpl.kt                # Browser viewport window + 4-state Navbar/MenuBar chrome
 │   ├── WebNavbarImpl.kt                # Bootstrap 5 <nav class="navbar"> renderer
 │   └── Web{ResourceResolver,PreferenceStore,Database,FileSystem,HttpClient,WebSocket}*Impl.kt
@@ -40,9 +41,10 @@ web/
 |---------|--------------------------|
 | **User CSS Class Isolation** | `WebDomElement` keeps user classes in `userClassList` and `ComponentBootstrap` enums in `enumClassList`. `addClass`, `removeClass`, `hasClass`, `getClasses()`, `getClass()`, and `className` inspect/modify **only** `userClassList`. `getEffectiveDomClassName()` combines both only on DOM sync. |
 | **Strongly-Typed `ComponentStyle` & `WebCssStyleTranslator`** | Translates all strongly-typed `ComponentStyle` properties and 128-bit `CssProperty` `!important` masks (`importantMaskLo` / `importantMaskHi`) via `WebDomElement.setStyle(...)` with zero string-keyed `setStyleProperty(String, String)` maps. |
-| **60+Hz Hardware `backdrop-filter` (`WebBackdropFilterUtil`)** | [`WebBackdropFilterUtil.applyToElement`](../src/commonMain/kotlin/com/nexustools/genericui/web/WebBackdropFilterUtil.kt) emits CSS `backdrop-filter` and `-webkit-backdrop-filter` declarations onto `WebStyledContainerImpl` and `WebStyledButtonImpl` while promoting a GPU compositor layer (`transform: translateZ(0)`, `data-backdrop-compositor-promoted = "true"`). `TextBubble` explicitly strips `backdropFilter` via `withoutBackdropFilter()`. |
+| **60+Hz Hardware `backdrop-filter` (`WebBackdropFilterUtil`)** | [`WebBackdropFilterUtil.applyToElement`](../src/commonMain/kotlin/com/nexustools/genericui/web/WebBackdropFilterUtil.kt) emits CSS `backdrop-filter` and `-webkit-backdrop-filter` declarations onto `WebStyledContainerImpl` (`StyledContainer`, `Composite`, `StyledSlider`), `WebStyledComponentImpl` (`StyledComponent`), and `WebStyledButtonImpl` (`StyledButton`) while promoting a GPU compositor layer (`transform: translateZ(0)`, `data-backdrop-compositor-promoted = "true"`). |
+| **Namespace Tags, `style.scss`-First, & Containing-Block Parity** | `web/src/commonMain/resources/templates/genericui-namespace.xml` (synchronized byte-for-byte with `common/.../genericui-namespace.xml`) registers `<genericui:composite>`, `<genericui:spacer>`, `<genericui:styled-container>`, `<genericui:layered-container>`, `<genericui:styled-component>`, and `<genericui:styled-slider>`. Native browser CSS evaluates `.scss`-compiled static chrome, `:hover`/`:focus`/`:disabled` states, `.hidden` `@keyframes` fades, `pointer-events: none`, `z-index`, `transform`, and `position: absolute` relative to proximal `position: relative` ancestors in 1:1 parity with `:system`. |
 | **Custom Cursors (`CssCustomCursor`)** | Maps PNG/SVG/`ImageBuffer` + `(hotspotX, hotspotY)` into CSS `cursor: url("...") <hotspotX> <hotspotY>, <fallback>`. |
-| **Stylesheets & Themes (`WebStyleSheetManager`)** | Manages `.css` stylesheet `<link>` tags, `ThemeMode.AUTO` -> `data-bs-theme`, build-time `gui/genericui-theme.css` (`<link id="genericui-build-theme-css">`), and runtime `<style id="genericui-runtime-theme-css">`. |
+| **Stylesheets & Themes (`WebStyleSheetManager`)** | Manages `.css` stylesheet `<link>` tags, `ThemeMode.AUTO` -> `data-bs-theme`, consumer-build `gui/genericui-theme.css` (`<link id="genericui-build-theme-css">`, compiled solely by the consumer app's `:gradle-plugin` from raw upstream library `theme.scss` templates + consumer `genericui { theme { ... } }` settings), and runtime `<style id="genericui-runtime-theme-css">`. During Web compilation (`compileGenericUiSass`), non-Web backend `@` directives (`@desktop`, `@macos`, `@mobile`, `@system`, etc.) are automatically stripped while `@web` / `@browser` blocks are unwrapped into standard browser CSS ([`../../docs/scss-and-styling.md`](../../docs/scss-and-styling.md)). |
 
 ---
 

@@ -777,9 +777,13 @@ actual object WebBrowserDomBridge {
             }
             return
         }
-        val styleEl: dynamic = existing ?: doc.createElement("style").also { el: dynamic ->
-            el.id = id
-            head.appendChild(el)
+        val styleEl: dynamic = if (existing != null) {
+            existing
+        } else {
+            val created: dynamic = doc.createElement("style")
+            created.id = id
+            head.appendChild(created)
+            created
         }
         styleEl.textContent = cssText
         if (styleEl.parentNode !== head) {
@@ -812,6 +816,14 @@ actual object WebBrowserDomBridge {
         return false
     }
 
+    actual fun blurDomElement(element: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer: dynamic = element.browserPeer ?: return
+        if (js("typeof document !== 'undefined' && document.activeElement === peer && typeof peer.blur === 'function'") as Boolean) {
+            peer.blur()
+        }
+    }
+
     actual fun registerWindowResize(onResize: (Int, Int) -> Unit) {
         if (!isBrowserEnvironment) return
         val win: dynamic = js("window")
@@ -842,29 +854,225 @@ actual object WebBrowserDomBridge {
         }
     }
 
-    actual fun requestAnimationFrame(callback: () -> Unit): Int {
-        if (!isBrowserEnvironment) return setTimeoutId(16, callback)
-        val win: dynamic = js("window")
-        if (js("typeof win.requestAnimationFrame === 'function'") as Boolean) {
-            return (win.requestAnimationFrame({ _: dynamic ->
-                callback()
+    actual fun requestAnimationFrame(callback: () -> Unit): Int =
+        requestAnimationFrameTimestamped { _ -> callback() }
+
+    actual fun requestAnimationFrameTimestamped(callback: (Double) -> Unit): Int {
+        val hasWindowRaf = js(
+            "typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'"
+        ) as Boolean
+        if (hasWindowRaf) {
+            val win: dynamic = js("window")
+            return (win.requestAnimationFrame({ ts: dynamic ->
+                val ms = (ts as? Number)?.toDouble()
+                    ?: (js("typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()") as Number).toDouble()
+                callback(ms)
             }) as? Number)?.toInt() ?: -1
         }
-        return setTimeoutId(16, callback)
+        val hasSetTimeout = js("typeof setTimeout === 'function'") as Boolean
+        if (hasSetTimeout) {
+            val g: dynamic = js("typeof globalThis !== 'undefined' ? globalThis : ({})")
+            if (g.__genericUiRafFallbacks == null) {
+                g.__genericUiRafFallbacks = js("new Map()")
+            }
+            val rawNext = ((g.__genericUiNextRafId as? Number)?.toInt() ?: 0) + 1
+            val finalId = if (rawNext > 0) rawNext else 1
+            g.__genericUiNextRafId = finalId
+            val timerCallback: () -> Unit = {
+                g.__genericUiRafFallbacks.delete(finalId)
+                val ms = (js("typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()") as Number).toDouble()
+                callback(ms)
+            }
+            val timer: dynamic = js("(function(fn) { return setTimeout(fn, 16); })")(timerCallback)
+            g.__genericUiRafFallbacks.set(finalId, timer)
+            return finalId
+        }
+        return -1
     }
 
     actual fun cancelAnimationFrame(handle: Int) {
-        if (handle < 0) return
-        if (!isBrowserEnvironment) {
-            clearTimeoutId(handle)
+        if (handle <= 0) return
+        val hasWindowRaf = js(
+            "typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function' && typeof window.cancelAnimationFrame === 'function'"
+        ) as Boolean
+        if (hasWindowRaf) {
+            val win: dynamic = js("window")
+            win.cancelAnimationFrame(handle)
             return
         }
-        val win: dynamic = js("window")
-        if (js("typeof win.cancelAnimationFrame === 'function'") as Boolean) {
-            win.cancelAnimationFrame(handle)
-        } else {
-            clearTimeoutId(handle)
+        val g: dynamic = js("typeof globalThis !== 'undefined' ? globalThis : null")
+        val map: dynamic = g?.__genericUiRafFallbacks
+        if (map != null && (map.has(handle) as? Boolean) == true) {
+            val timer: dynamic = map.get(handle)
+            map.delete(handle)
+            if (js("typeof clearTimeout === 'function'") as Boolean) {
+                js("(function(t) { clearTimeout(t); })")(timer)
+            }
         }
+    }
+
+    actual fun animateElementProperty(
+        element: WebDomElement,
+        property: String,
+        fromValue: String?,
+        toValue: String,
+        durationMs: Int,
+        delayMs: Int,
+        timingCss: String,
+        onComplete: (committed: Boolean) -> Unit
+    ): Boolean {
+        if (!isBrowserEnvironment) return false
+        val peer: dynamic = element.browserPeer ?: return false
+        val hasFrom = !fromValue.isNullOrEmpty()
+        val animateFn: dynamic = js(
+            """
+            (function(peer, cssProp, hasFrom, fromVal, toVal, durationMs, delayMs, timingCss, onComplete) {
+                try {
+                    if (!peer) return false;
+                    var camelProp = cssProp.replace(/-([a-z])/g, function(_, ch) { return ch.toUpperCase(); });
+                    if (!peer.__genericUiActiveAnimations) peer.__genericUiActiveAnimations = {};
+                    var activeMap = peer.__genericUiActiveAnimations;
+                    var prev = activeMap[camelProp];
+                    var resolvedFrom = hasFrom ? fromVal : null;
+                    if (prev) {
+                        try {
+                            if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+                                var cs = window.getComputedStyle(peer);
+                                if (cs && cs[camelProp] !== undefined && cs[camelProp] !== '') {
+                                    resolvedFrom = String(cs[camelProp]);
+                                }
+                            }
+                        } catch (_e) {}
+                        delete activeMap[camelProp];
+                        try { if (typeof prev.cancel === 'function') prev.cancel(); } catch (_e) {}
+                    }
+                    var dur = durationMs > 0 ? durationMs : 0;
+                    var del = delayMs > 0 ? delayMs : 0;
+                    if (dur === 0 && del === 0) {
+                        try {
+                            if (peer.style && typeof peer.style.setProperty === 'function') {
+                                peer.style.setProperty(cssProp, toVal);
+                            }
+                        } catch (_e) {}
+                        onComplete(true);
+                        return true;
+                    }
+                    if (typeof peer.animate === 'function') {
+                        var kfTo = {};
+                        kfTo[camelProp] = toVal;
+                        var keyframes;
+                        if (resolvedFrom !== null && resolvedFrom !== undefined && resolvedFrom !== '') {
+                            var kfFrom = {};
+                            kfFrom[camelProp] = resolvedFrom;
+                            keyframes = [kfFrom, kfTo];
+                        } else {
+                            keyframes = [kfTo];
+                        }
+                        var settled = false;
+                        var safetyTimer = null;
+                        var anim = peer.animate(keyframes, {
+                            duration: dur,
+                            delay: del,
+                            easing: timingCss || 'ease',
+                            fill: 'both'
+                        });
+                        var entry = { anim: anim, cancel: null };
+                        var settle = function(commitFinal) {
+                            if (settled) return;
+                            settled = true;
+                            if (safetyTimer !== null && typeof clearTimeout === 'function') {
+                                clearTimeout(safetyTimer);
+                                safetyTimer = null;
+                            }
+                            if (activeMap[camelProp] === entry) {
+                                delete activeMap[camelProp];
+                            }
+                            if (commitFinal) {
+                                try {
+                                    if (peer.style && typeof peer.style.setProperty === 'function') {
+                                        peer.style.setProperty(cssProp, toVal);
+                                    }
+                                } catch (_e) {}
+                                try { if (typeof anim.cancel === 'function') anim.cancel(); } catch (_e) {}
+                            }
+                            onComplete(commitFinal);
+                        };
+                        entry.cancel = function() {
+                            try { if (typeof anim.cancel === 'function') anim.cancel(); } catch (_e) {}
+                            settle(false);
+                        };
+                        anim.onfinish = function() { settle(true); };
+                        anim.oncancel = function() { settle(false); };
+                        activeMap[camelProp] = entry;
+                        if (typeof setTimeout === 'function') {
+                            safetyTimer = setTimeout(function() { settle(true); }, dur + del + 120);
+                        }
+                        return true;
+                    }
+                    return false;
+                } catch (_e) {
+                    return false;
+                }
+            })
+            """
+        )
+        return (animateFn(
+            peer,
+            property,
+            hasFrom,
+            fromValue ?: "",
+            toValue,
+            durationMs.coerceAtLeast(0),
+            delayMs.coerceAtLeast(0),
+            timingCss,
+            onComplete
+        ) as? Boolean) == true
+    }
+
+    actual fun cancelElementPropertyAnimation(element: WebDomElement, property: String) {
+        if (!isBrowserEnvironment) return
+        val peer: dynamic = element.browserPeer ?: return
+        val cancelFn: dynamic = js(
+            """
+            (function(peer, cssProp) {
+                try {
+                    if (!peer || !peer.__genericUiActiveAnimations) return;
+                    var camelProp = cssProp.replace(/-([a-z])/g, function(_, ch) { return ch.toUpperCase(); });
+                    var entry = peer.__genericUiActiveAnimations[camelProp];
+                    if (entry) {
+                        delete peer.__genericUiActiveAnimations[camelProp];
+                        if (typeof entry.cancel === 'function') entry.cancel();
+                    }
+                } catch (_e) {}
+            })
+            """
+        )
+        cancelFn(peer, property)
+    }
+
+    actual fun cancelAllElementPropertyAnimations(element: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer: dynamic = element.browserPeer ?: return
+        val cancelAllFn: dynamic = js(
+            """
+            (function(peer) {
+                try {
+                    if (!peer || !peer.__genericUiActiveAnimations) return;
+                    var activeMap = peer.__genericUiActiveAnimations;
+                    var keys = Object.keys(activeMap);
+                    for (var i = 0; i < keys.length; i++) {
+                        var k = keys[i];
+                        var entry = activeMap[k];
+                        delete activeMap[k];
+                        if (entry && typeof entry.cancel === 'function') {
+                            entry.cancel();
+                        }
+                    }
+                } catch (_e) {}
+            })
+            """
+        )
+        cancelAllFn(peer)
     }
 
     actual fun scheduleTimeout(delayMs: Int, block: () -> Unit): Boolean {
@@ -1051,6 +1259,7 @@ actual object WebBrowserDomBridge {
     private val headlessHistoryEntries = mutableListOf<Triple<String, Int, String?>>()
     private var headlessHistoryCursor: Int = -1
     private var headlessCurrentHash: String = ""
+    private var headlessLocationSearch: String? = null
     private val headlessPopStateListeners = mutableListOf<(String, Int?, String?) -> Unit>()
 
     actual fun getLocationHash(): String {
@@ -1059,6 +1268,18 @@ actual object WebBrowserDomBridge {
             val raw = (js("window.location.hash") as? String).orEmpty()
             raw.removePrefix("#")
         }.getOrDefault(headlessCurrentHash)
+    }
+
+    actual fun getLocationSearch(): String {
+        headlessLocationSearch?.let { return it }
+        if (!isBrowserEnvironment) return ""
+        return runCatching {
+            (js("window.location.search") as? String).orEmpty()
+        }.getOrDefault("")
+    }
+
+    actual fun setHeadlessLocationSearch(search: String?) {
+        headlessLocationSearch = search
     }
 
     actual fun setLocationHash(hash: String) {
@@ -1823,10 +2044,15 @@ actual object WebBrowserDomBridge {
                 }
                 var queryFocusables = function(root) {
                     if (!root || typeof root.querySelectorAll !== 'function') return [];
-                    var nodes = root.querySelectorAll('button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])');
+                    var nodes = root.querySelectorAll('button:not([disabled]):not([tabindex="-1"]), [href]:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([type="hidden"]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([disabled])');
                     var list = [];
                     for (var j = 0; j < nodes.length; j++) {
                         var el = nodes[j];
+                        var tabAttr = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : null;
+                        if (tabAttr !== null && tabAttr !== undefined && tabAttr !== '') {
+                            var parsedTab = parseInt(tabAttr, 10);
+                            if (!isNaN(parsedTab) && parsedTab < 0) continue;
+                        }
                         if (el.offsetParent !== null || (typeof el.getClientRects === 'function' && el.getClientRects().length > 0)) {
                             list.push(el);
                         }
@@ -2238,107 +2464,6 @@ actual object WebBrowserDomBridge {
         win.addEventListener("pointerup", handleUp, true)
         win.addEventListener("mouseup", handleUp, true)
         win.addEventListener("pointercancel", handleUp, true)
-    }
-
-    actual fun attachSeekBarScrubbing(
-        containerElement: WebDomElement,
-        rangeInputElement: WebDomElement,
-        onScrubStart: (fraction: Double) -> Unit,
-        onScrubMove: (fraction: Double) -> Unit,
-        onScrubEnd: (fraction: Double) -> Unit
-    ) {
-        if (!isBrowserEnvironment) {
-            attachHeadlessSeekBarScrubbing(containerElement, onScrubStart, onScrubMove, onScrubEnd)
-            return
-        }
-        val containerPeer: dynamic = containerElement.browserPeer ?: return
-        val rangePeer: dynamic = rangeInputElement.browserPeer
-        js(
-            """
-            (function(containerEl, rangeEl, startCb, moveCb, endCb) {
-                if (!containerEl || containerEl.__genericUiSeekBarScrubAttached) return;
-                containerEl.__genericUiSeekBarScrubAttached = true;
-                containerEl.style.touchAction = 'none';
-                if (rangeEl && rangeEl.style) {
-                    rangeEl.style.pointerEvents = 'none';
-                }
-                var win = typeof window !== 'undefined' ? window : null;
-                var scrubbing = false;
-                var activePointerId = null;
-                var lastFraction = 0.0;
-                var lastClientX = null;
-                var calcFraction = function(ev) {
-                    var trackEl = (typeof containerEl.querySelector === 'function' ? containerEl.querySelector('.genericui-seekbar-track') : null) || containerEl;
-                    var rect = typeof trackEl.getBoundingClientRect === 'function' ? trackEl.getBoundingClientRect() : null;
-                    var w = (rect && rect.width > 0) ? rect.width : (trackEl.clientWidth || containerEl.clientWidth || 100);
-                    var left = rect ? rect.left : 0;
-                    var clientX = (ev && typeof ev.clientX === 'number') ? ev.clientX : null;
-                    if (clientX === null) return lastFraction;
-                    var f = (clientX - left) / w;
-                    lastFraction = Math.max(0.0, Math.min(1.0, f));
-                    return lastFraction;
-                };
-                var handleMove = function(ev) {
-                    if (!scrubbing) return;
-                    if (activePointerId !== null && ev && ev.pointerId !== undefined && ev.pointerId !== activePointerId) return;
-                    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
-                    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-                    if (ev && typeof ev.clientX === 'number') {
-                        if (lastClientX === null || Math.abs(ev.clientX - lastClientX) > 0.5) {
-                            lastClientX = ev.clientX;
-                            lastFraction = calcFraction(ev);
-                        }
-                    }
-                    moveCb(lastFraction);
-                };
-                var finishScrub = function(ev) {
-                    if (!scrubbing) return;
-                    if (activePointerId !== null && ev && ev.pointerId !== undefined && ev.pointerId !== activePointerId) return;
-                    scrubbing = false;
-                    var pid = activePointerId;
-                    activePointerId = null;
-                    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-                    try {
-                        if (typeof containerEl.releasePointerCapture === 'function' && pid !== null && pid !== undefined) {
-                            containerEl.releasePointerCapture(pid);
-                        }
-                    } catch (_e) {}
-                    if (ev && typeof ev.clientX === 'number' && lastClientX !== null && Math.abs(ev.clientX - lastClientX) > 0.5) {
-                        lastClientX = ev.clientX;
-                        lastFraction = calcFraction(ev);
-                    }
-                    lastClientX = null;
-                    endCb(lastFraction);
-                };
-                containerEl.addEventListener('pointerdown', function(ev) {
-                    if (ev.button !== undefined && ev.button !== 0) return;
-                    scrubbing = true;
-                    activePointerId = ev.pointerId !== undefined ? ev.pointerId : null;
-                    lastClientX = (ev && typeof ev.clientX === 'number') ? ev.clientX : null;
-                    lastFraction = calcFraction(ev);
-                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
-                    if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-                    try {
-                        if (typeof containerEl.setPointerCapture === 'function' && ev.pointerId !== undefined) {
-                            containerEl.setPointerCapture(ev.pointerId);
-                        }
-                    } catch (_e) {}
-                    startCb(lastFraction);
-                });
-                containerEl.addEventListener('pointermove', handleMove);
-                containerEl.addEventListener('pointerup', finishScrub);
-                containerEl.addEventListener('pointercancel', finishScrub);
-                if (win) {
-                    win.addEventListener('pointermove', handleMove, true);
-                    win.addEventListener('mousemove', handleMove, true);
-                    win.addEventListener('pointerup', finishScrub, true);
-                    win.addEventListener('mouseup', finishScrub, true);
-                    win.addEventListener('pointercancel', finishScrub, true);
-                    win.addEventListener('blur', finishScrub);
-                }
-            })(containerPeer, rangePeer, onScrubStart, onScrubMove, onScrubEnd)
-            """
-        )
     }
 
     actual fun registerWindowKeyEvents(

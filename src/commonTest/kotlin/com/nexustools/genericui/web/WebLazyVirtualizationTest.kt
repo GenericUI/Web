@@ -1,10 +1,17 @@
 package com.nexustools.genericui.web
 
+import com.nexustools.genericui.component.layout.LayerAlignment
+import com.nexustools.genericui.component.layout.LayeredContainer
+import com.nexustools.genericui.component.layout.StyledContainer
 import com.nexustools.genericui.component.lazy.TreeNode
+import com.nexustools.genericui.component.shell.Window
+import com.nexustools.genericui.core.GenericUI
 import com.nexustools.genericui.enums.ui.Orientation
+import com.nexustools.genericui.style.color.RgbaColor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -208,9 +215,9 @@ class WebLazyVirtualizationTest {
     }
 
     @Test
-    fun testWebNamespaceSpecLayeredContainerAndTextBubbleRegistration() {
+    fun testWebNamespaceSpecLayeredContainerAndStyledContainerBackdropBlur() {
         assertTrue("genericui:layered-container" in WebNamespaceSpec.CUSTOM_COMPONENT_TAGS)
-        assertTrue("genericui:text-bubble" in WebNamespaceSpec.CUSTOM_COMPONENT_TAGS)
+        assertTrue("genericui:styled-container" in WebNamespaceSpec.CUSTOM_COMPONENT_TAGS)
         assertEquals(
             "genericui:layered-container",
             WebNamespaceSpec.inferTagForClassPrefix("gui-layered-container position-relative", "genericui:layered-container")
@@ -220,18 +227,55 @@ class WebLazyVirtualizationTest {
             WebNamespaceSpec.inferTagForClassPrefix("gui-layered-container")
         )
         assertEquals(
-            "genericui:text-bubble",
-            WebNamespaceSpec.inferTagForClassPrefix("gui-text-bubble", "genericui:text-bubble")
+            "genericui:styled-container",
+            WebNamespaceSpec.inferTagForClassPrefix("styled-container", "genericui:styled-container")
         )
         assertEquals(
-            "genericui:text-bubble",
-            WebNamespaceSpec.inferTagForClassPrefix("gui-text-bubble")
+            "genericui:styled-container",
+            WebNamespaceSpec.inferTagForClassPrefix("styled-container")
         )
         assertTrue(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains(".gui-layered-container"))
-        assertTrue(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains(".gui-text-bubble"))
         assertTrue(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains(".lazy-list-viewport"))
         assertTrue(WebNamespaceSpec.DEFAULT_NAMESPACE_XML.contains("tag=\"genericui:layered-container\""))
-        assertTrue(WebNamespaceSpec.DEFAULT_NAMESPACE_XML.contains("tag=\"genericui:text-bubble\""))
+        assertTrue(WebNamespaceSpec.DEFAULT_NAMESPACE_XML.contains("tag=\"genericui:styled-container\""))
+
+        val prevFactory = GenericUI.activeFactory
+        var window: Window? = null
+        var app: WebApplicationImpl? = null
+        try {
+            val factory = WebNativeFactory()
+            GenericUI.activeFactory = factory
+            app = factory.createApplication() as WebApplicationImpl
+
+            window = Window("Layered StyledContainer Backdrop Test")
+            val layered = LayeredContainer()
+            val glassPill = StyledContainer(classPrefix = "hud-pill").apply {
+                backgroundColor = RgbaColor(15, 23, 42, 0.72f)
+                setBackdropBlur(14)
+            }
+            layered.addFloatingLayer(
+                component = glassPill,
+                alignment = LayerAlignment.BOTTOM_CENTER,
+                bottomPx = 12
+            )
+            window.setContent(layered)
+            window.show()
+
+            val pillImpl = glassPill.nativeImpl as WebStyledContainerImpl
+            assertEquals("blur(14px)", pillImpl.nativeWidget.getStyle("backdrop-filter"))
+            assertEquals("blur(14px)", pillImpl.nativeWidget.getStyle("-webkit-backdrop-filter"))
+            assertTrue(pillImpl.nativeWidget.getStyle("transform")?.contains("translateZ(0)") == true)
+            assertEquals("true", pillImpl.nativeWidget.attributes["data-backdrop-compositor-promoted"])
+
+            glassPill.setBackdropBlur(0)
+            assertNull(pillImpl.nativeWidget.getStyle("backdrop-filter"))
+            assertNull(pillImpl.nativeWidget.getStyle("-webkit-backdrop-filter"))
+            assertFalse(pillImpl.nativeWidget.getStyle("transform")?.contains("translateZ(0)") == true)
+        } finally {
+            window?.dispose()
+            app?.dispose()
+            GenericUI.activeFactory = prevFactory
+        }
     }
 
     @Test

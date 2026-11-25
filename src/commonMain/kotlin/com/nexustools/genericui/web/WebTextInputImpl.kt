@@ -49,6 +49,13 @@ class WebTextInputImpl(
         }
     }
 
+    override fun setFocusable(focusable: Boolean) {
+        if (!focusable && isFocusedState()) {
+            com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = false
+        }
+        super<WebBaseNativeImpl>.setFocusable(focusable)
+    }
+
     override fun dispose() {
         if (isFocusedState()) {
             com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = false

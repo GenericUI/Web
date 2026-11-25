@@ -2,16 +2,20 @@ package com.nexustools.genericui.web
 
 import com.nexustools.genericui.component.shell.IApplication
 import com.nexustools.genericui.core.AbstractComponent
+import com.nexustools.genericui.enums.system.BackendTarget
 import com.nexustools.genericui.enums.ui.ThemeMode
 import com.nexustools.genericui.res.DataUrlCodec
 import com.nexustools.genericui.res.Resources
 import com.nexustools.genericui.resources.ResourceID
+import com.nexustools.genericui.style.css.BackendStyleMask
 import com.nexustools.genericui.style.css.ComputedStyle
 import com.nexustools.genericui.style.css.CssStyleSheet
 import com.nexustools.genericui.style.css.PrecompiledStyleSheet
 import com.nexustools.genericui.style.css.StyleSheetRegistry
+import com.nexustools.genericui.style.sass.SassCompiler
 import com.nexustools.genericui.style.theme.SystemThemeDetector
 import com.nexustools.genericui.style.theme.ThemeConfig
+import com.nexustools.genericui.style.theme.ThemeStyleSheetRegistry
 
 /**
  * Manages `<link rel="stylesheet" href="...">` elements in `document.head` (via [WebBrowserDomBridge])
@@ -31,6 +35,14 @@ object WebStyleSheetManager {
     private val parsedStyleSheetsByHref = linkedMapOf<String, CssStyleSheet>()
     private var runtimeThemeStyleElement: WebDomElement? = null
 
+    private fun sanitizeCssTextForWeb(raw: String): String {
+        if (raw.isBlank()) return ""
+        if (BackendStyleMask.containsGenericUiBackendDirective(raw)) {
+            return SassCompiler.compileToWebCss(raw)
+        }
+        return raw
+    }
+
     private fun isBuiltInStyleSheetResourceId(resourceId: ResourceID): Boolean =
         resourceId.id == Resources.GENERICUI.id ||
             resourceId.id == Resources.BOOTSTRAP.id ||
@@ -49,6 +61,7 @@ object WebStyleSheetManager {
             "genericui.css" -> WebNamespaceSpec.DEFAULT_GENERICUI_CSS_FILENAME
             "bootstrap.min.css" -> WebNamespaceSpec.DEFAULT_BOOTSTRAP_CSS_URL
             "bootstrap-icons.min.css" -> WebNamespaceSpec.DEFAULT_BOOTSTRAP_ICONS_CSS_URL
+            "genericui-theme.css" -> "gui/genericui-theme.css"
             else -> null
         }
     }
@@ -97,7 +110,9 @@ object WebStyleSheetManager {
         val registeredSheet = StyleSheetRegistry.resolveByResourceId(resourceId)
             ?: Resources.getStyleSheet(resourceId)
         if (registeredSheet != null) {
-            val cssText = registeredSheet.rawCss.ifBlank { registeredSheet.styleSheet.sourceCssText }
+            val cssText = sanitizeCssTextForWeb(
+                registeredSheet.rawCss.ifBlank { registeredSheet.styleSheet.sourceCssText }
+            )
             if (cssText.isNotBlank()) {
                 return DataUrlCodec.encodeUtf8Text(cssText, "text/css")
             }
@@ -137,7 +152,9 @@ object WebStyleSheetManager {
         canonicalBuiltInHref(styleSheet.cssResourcePath)?.let { return it }
         canonicalBuiltInHref(styleSheet.sourcePath)?.let { return it }
 
-        val inlineCss = styleSheet.rawCss.ifBlank { styleSheet.styleSheet.sourceCssText }
+        val inlineCss = sanitizeCssTextForWeb(
+            styleSheet.rawCss.ifBlank { styleSheet.styleSheet.sourceCssText }
+        )
         if (inlineCss.isNotBlank()) {
             return DataUrlCodec.encodeUtf8Text(inlineCss, "text/css")
         }
@@ -149,7 +166,10 @@ object WebStyleSheetManager {
         if (matchingResId != null) {
             val resolvedText = WebResourceResolverImpl.resolveText(matchingResId)
             if (!resolvedText.isNullOrBlank()) {
-                return DataUrlCodec.encodeUtf8Text(resolvedText, "text/css")
+                val sanitizedText = sanitizeCssTextForWeb(resolvedText)
+                if (sanitizedText.isNotBlank()) {
+                    return DataUrlCodec.encodeUtf8Text(sanitizedText, "text/css")
+                }
             }
             val resolvedUrl = WebResourceResolverImpl.resolveResourceUrl(matchingResId)
             if (DataUrlCodec.isDataUrl(resolvedUrl)) {
@@ -177,11 +197,21 @@ object WebStyleSheetManager {
      * for a [PrecompiledStyleSheet].
      */
     fun resolveCssHref(styleSheet: PrecompiledStyleSheet): String {
-        canonicalBuiltInHref(styleSheet.cssResourcePath)?.let { return it }
-        if (styleSheet.cssResourcePath.isNotBlank()) {
-            return normalizeCssHref(styleSheet.cssResourcePath)
+        canonicalBuiltInHref(styleSheet.cssResourcePath)?.let { canonical ->
+            if (isBuiltInStyleSheetFileName(canonical)) {
+                return canonical
+            }
+            resolvePreloadedCssDataUrlByPath(canonical)?.let { return it }
+            resolvePreloadedCssDataUrlByPath(styleSheet.cssResourcePath)?.let { return it }
+            val compiledThemeCss = serializeCompiledStyleSheetToCss(styleSheet)
+            if (compiledThemeCss.isNotBlank()) {
+                return DataUrlCodec.encodeUtf8Text(compiledThemeCss, "text/css")
+            }
+            return canonical
         }
-        val inlineCss = styleSheet.rawCss.ifBlank { styleSheet.styleSheet.sourceCssText }
+        val inlineCss = sanitizeCssTextForWeb(
+            styleSheet.rawCss.ifBlank { styleSheet.styleSheet.sourceCssText }
+        )
         if (inlineCss.isNotBlank()) {
             return DataUrlCodec.encodeUtf8Text(inlineCss, "text/css")
         }
@@ -190,8 +220,105 @@ object WebStyleSheetManager {
                 resolvePreloadedCssDataUrlByPath(candidate)?.let { return it }
             }
         }
-        val candidate = styleSheet.cssResourcePath.ifBlank { "styles/${styleSheet.name}.css" }
-        return normalizeCssHref(candidate)
+        val compiledCss = serializeCompiledStyleSheetToCss(styleSheet)
+        if (compiledCss.isNotBlank()) {
+            return DataUrlCodec.encodeUtf8Text(compiledCss, "text/css")
+        }
+        if (styleSheet.cssResourcePath.isNotBlank()) {
+            return normalizeCssHref(styleSheet.cssResourcePath)
+        }
+        return normalizeCssHref("styles/${styleSheet.name}.css")
+    }
+
+    internal fun serializeCompiledStyleSheetToCss(styleSheet: PrecompiledStyleSheet): String {
+        val raw = styleSheet.rawCss.ifBlank { styleSheet.styleSheet.sourceCssText }
+        if (raw.isNotBlank()) return sanitizeCssTextForWeb(raw)
+        return serializeCssStyleSheetToCss(styleSheet.styleSheet, styleSheet.keyframes)
+    }
+
+    internal fun serializeCssStyleSheetToCss(
+        cssStyleSheet: CssStyleSheet,
+        extraKeyframes: Map<String, Map<String, Map<String, String>>> = emptyMap()
+    ): String {
+        val source = cssStyleSheet.sourceCssText
+        if (source.isNotBlank()) return sanitizeCssTextForWeb(source)
+        val webSheet = cssStyleSheet.filterForBackend(BackendTarget.Web)
+        val rules = webSheet.rules
+        val mergedKeyframes = linkedMapOf<String, Map<String, Map<String, String>>>()
+        mergedKeyframes.putAll(webSheet.keyframes)
+        mergedKeyframes.putAll(extraKeyframes)
+        if (rules.isEmpty() && mergedKeyframes.isEmpty()) return ""
+
+        return buildString {
+            for (rule in rules) {
+                if (!rule.matchesBackend(BackendTarget.Web)) continue
+                if (rule.declarations.isEmpty()) continue
+                val selector = escapeNamespaceSelectorColons(rule.selector)
+                val minW = rule.mediaMinWidthPx
+                val maxW = rule.mediaMaxWidthPx
+                val mediaParts = buildList {
+                    if (minW != null) add("(min-width: ${minW}px)")
+                    if (maxW != null) add("(max-width: ${maxW}px)")
+                }
+                val hasMedia = mediaParts.isNotEmpty()
+                if (hasMedia) {
+                    append("@media ")
+                    append(mediaParts.joinToString(" and "))
+                    append(" { ")
+                }
+                append(selector)
+                append(" { ")
+                for ((prop, rawVal) in rule.declarations) {
+                    append(prop)
+                    append(": ")
+                    append(rawVal)
+                    append("; ")
+                }
+                append('}')
+                if (hasMedia) {
+                    append(" }")
+                }
+                append('\n')
+            }
+            for ((kfName, steps) in mergedKeyframes) {
+                if (kfName.isBlank() || steps.isEmpty()) continue
+                append("@keyframes ")
+                append(kfName)
+                append(" {\n")
+                for ((stepKey, props) in steps) {
+                    append("  ")
+                    append(stepKey)
+                    append(" { ")
+                    for ((prop, value) in props) {
+                        append(prop)
+                        append(": ")
+                        append(value)
+                        append("; ")
+                    }
+                    append("}\n")
+                }
+                append("}\n")
+            }
+        }
+    }
+
+    private fun escapeNamespaceSelectorColons(selector: String): String {
+        if (!selector.contains("genericui:", ignoreCase = true)) return selector
+        val sb = StringBuilder(selector.length + 8)
+        var i = 0
+        while (i < selector.length) {
+            if (selector.regionMatches(i, "genericui:", 0, 10, ignoreCase = false) &&
+                (i == 0 || selector[i - 1] != '\\') &&
+                (i == 0 || selector[i - 1] != ':')
+            ) {
+                sb.append("genericui\\:")
+                i += 10
+            } else {
+                sb.append(selector[i])
+                i++
+            }
+        }
+        return sb.toString()
     }
 
     private fun resolvePreloadedCssDataUrlByPath(pathOrKey: String): String? {
@@ -202,21 +329,27 @@ object WebStyleSheetManager {
                 if (DataUrlCodec.isDataUrl(it)) return ensureCssDataUrl(it)
             }
             WebBrowserDomBridge.getPreloadedResourceText(key)?.let {
-                return DataUrlCodec.encodeUtf8Text(it, "text/css")
+                return DataUrlCodec.encodeUtf8Text(sanitizeCssTextForWeb(it), "text/css")
             }
             WebBrowserDomBridge.getPreloadedResourceBytes(key)?.let {
-                return DataUrlCodec.encodeBytes(it, "text/css")
+                return ensureCssDataUrl(DataUrlCodec.encodeBytes(it, "text/css"))
             }
         }
         return null
     }
 
     private fun ensureCssDataUrl(dataUrl: String): String {
-        if (dataUrl.startsWith("data:text/css", ignoreCase = true)) {
-            return dataUrl
+        val normalized = if (dataUrl.startsWith("data:text/css", ignoreCase = true)) {
+            dataUrl
+        } else {
+            val bytes = DataUrlCodec.decodeBytes(dataUrl) ?: return dataUrl
+            DataUrlCodec.encodeBytes(bytes, "text/css")
         }
-        val bytes = DataUrlCodec.decodeBytes(dataUrl) ?: return dataUrl
-        return DataUrlCodec.encodeBytes(bytes, "text/css")
+        val decoded = DataUrlCodec.decodeUtf8Text(normalized)
+        if (!decoded.isNullOrBlank() && BackendStyleMask.containsGenericUiBackendDirective(decoded)) {
+            return DataUrlCodec.encodeUtf8Text(sanitizeCssTextForWeb(decoded), "text/css")
+        }
+        return normalized
     }
 
     /**
@@ -258,14 +391,16 @@ object WebStyleSheetManager {
         val existingSheet = StyleSheetRegistry.resolveByResourceId(resourceId)
             ?: Resources.getStyleSheet(resourceId)
 
-        val cssText = resolvedText
+        val rawCssText = resolvedText
             ?: existingSheet?.rawCss?.takeIf { it.isNotBlank() }
             ?: existingSheet?.styleSheet?.sourceCssText?.takeIf { it.isNotBlank() }
             ?: ""
+        val cssText = if (isBuiltIn) rawCssText else sanitizeCssTextForWeb(rawCssText)
 
         val parsedCss: CssStyleSheet = when {
-            cssText.isNotBlank() -> CssStyleSheet.parse(cssText)
-            existingSheet != null && existingSheet.styleSheet.rules.isNotEmpty() -> existingSheet.styleSheet
+            cssText.isNotBlank() -> CssStyleSheet.parse(cssText, BackendTarget.Web)
+            existingSheet != null && existingSheet.styleSheet.rules.isNotEmpty() ->
+                existingSheet.styleSheet.filterForBackend(BackendTarget.Web)
             else -> CssStyleSheet.empty()
         }
 
@@ -357,17 +492,19 @@ object WebStyleSheetManager {
         val href = resolveCssHref(styleSheet)
         if (href.isEmpty()) return null
         if (DataUrlCodec.isDataUrl(href)) {
-            val cssText = styleSheet.rawCss.ifBlank { DataUrlCodec.decodeUtf8Text(href).orEmpty() }
+            val cssText = serializeCompiledStyleSheetToCss(styleSheet).ifBlank {
+                DataUrlCodec.decodeUtf8Text(href).orEmpty()
+            }
             if (cssText.isNotBlank()) {
-                val parsed = if (styleSheet.styleSheet.rules.isNotEmpty()) {
-                    styleSheet.styleSheet
+                val parsed = if (styleSheet.styleSheet.rules.isNotEmpty() || styleSheet.styleSheet.keyframes.isNotEmpty()) {
+                    styleSheet.styleSheet.filterForBackend(BackendTarget.Web)
                 } else {
-                    CssStyleSheet.parse(cssText)
+                    CssStyleSheet.parse(cssText, BackendTarget.Web)
                 }
                 parsedStyleSheetsByHref[href] = parsed
             }
-        } else if (styleSheet.styleSheet.rules.isNotEmpty()) {
-            parsedStyleSheetsByHref[href] = styleSheet.styleSheet
+        } else if (styleSheet.styleSheet.rules.isNotEmpty() || styleSheet.styleSheet.keyframes.isNotEmpty()) {
+            parsedStyleSheetsByHref[href] = styleSheet.styleSheet.filterForBackend(BackendTarget.Web)
         }
         return mountStyleSheetLink(href, rootElement)
     }
@@ -528,6 +665,48 @@ object WebStyleSheetManager {
         }
         for (href in desiredHrefs) {
             addStyleSheet(href, rootElement)
+        }
+        mountRegisteredModuleAndThemeStyleSheets(rootElement)
+    }
+
+    /**
+     * Mounts registered compiled module `style.scss` stylesheets ([StyleSheetRegistry]), compiled
+     * theme layers ([ThemeStyleSheetRegistry]), and preloaded/registered consumer
+     * `gui/genericui-theme.css` cleanly into `<head>`.
+     */
+    fun mountRegisteredModuleAndThemeStyleSheets(
+        rootElement: WebDomElement? = WebApplicationImpl.activeApplication?.nativeApplication
+    ) {
+        for (sheet in StyleSheetRegistry.all()) {
+            val isBuiltIn = isBuiltInStyleSheetFileName(sheet.cssResourcePath) ||
+                isBuiltInStyleSheetFileName(sheet.name) ||
+                isBuiltInStyleSheetFileName("${sheet.name}.css")
+            if (isBuiltIn) continue
+            val hasContent = sheet.rawCss.isNotBlank() ||
+                sheet.styleSheet.sourceCssText.isNotBlank() ||
+                sheet.styleSheet.rules.isNotEmpty() ||
+                sheet.styleSheet.keyframes.isNotEmpty() ||
+                sheet.keyframes.isNotEmpty() ||
+                resolvePreloadedCssDataUrlByPath(sheet.cssResourcePath) != null ||
+                resolvePreloadedCssDataUrlByPath(sheet.sourcePath) != null
+            if (hasContent) {
+                addStyleSheet(sheet, rootElement)
+            }
+        }
+
+        if (resolvePreloadedCssDataUrlByPath("gui/genericui-theme.css") != null ||
+            resolvePreloadedCssDataUrlByPath("genericui-theme.css") != null
+        ) {
+            addStyleSheet("gui/genericui-theme.css", rootElement)
+        }
+
+        for ((_, themeCssSheet) in ThemeStyleSheetRegistry.getCompiledThemeEntries()) {
+            val cssText = serializeCssStyleSheetToCss(themeCssSheet)
+            if (cssText.isNotBlank()) {
+                val href = DataUrlCodec.encodeUtf8Text(cssText, "text/css")
+                parsedStyleSheetsByHref[href] = themeCssSheet.filterForBackend(BackendTarget.Web)
+                mountStyleSheetLink(href, rootElement)
+            }
         }
     }
 

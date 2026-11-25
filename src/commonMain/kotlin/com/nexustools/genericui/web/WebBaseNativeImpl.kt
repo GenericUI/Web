@@ -17,6 +17,7 @@ import com.nexustools.genericui.style.mapper.BootstrapClassMapper
 import com.nexustools.genericui.style.mapper.BootstrapStyleSnapshot
 import com.nexustools.genericui.style.transition.CssTransitionSpec
 import com.nexustools.genericui.web.style.WebCssStyleTranslator
+import kotlin.math.abs
 
 /**
  * Base [NativeImpl] for the `:web` backend.
@@ -39,6 +40,7 @@ open class WebBaseNativeImpl(
 
     private var visibleFlag: Boolean = true
     private var enabledFlag: Boolean = true
+    private var focusableState: Boolean = true
     private var hoveredStateFlag: Boolean = false
     private var focusedStateFlag: Boolean = false
     private var activePressedStateFlag: Boolean = false
@@ -46,6 +48,12 @@ open class WebBaseNativeImpl(
     private var tooltipValue: String? = null
     private var preferredSizeValue: Size? = null
     private var backgroundGradientValue: Gradient? = null
+    private var nextTransitionToken: Int = 0
+    private val activeTransitionTokens = linkedMapOf<String, Int>()
+    private var activeNativeOpacityTarget: Float? = null
+
+    override var isDisposed: Boolean = false
+        protected set
 
     private var onClickCallback: (() -> Unit)? = null
     private var onDoubleClickCallback: (() -> Unit)? = null
@@ -186,6 +194,13 @@ open class WebBaseNativeImpl(
         return key in appliedComponentStyleKeys || key in appliedComputedStyleKeys
     }
 
+    internal fun restoreExplicitComponentStyleProperty(property: String): Boolean {
+        val key = property.trim().lowercase()
+        val saved = appliedComponentStyleProps[key] ?: return false
+        nativeWidget.setStyle(key, saved.first, saved.second)
+        return true
+    }
+
     private fun setComputedStyleProp(key: String, value: String, important: Boolean = false) {
         appliedComputedStyleKeys.add(key)
         if (key == "display" && value != "none") {
@@ -293,6 +308,36 @@ open class WebBaseNativeImpl(
 
     override fun isEnabled(): Boolean = enabledFlag
 
+    override fun setFocusable(focusable: Boolean) {
+        focusableState = focusable
+        if (!focusable) {
+            if (nativeWidget.getAttribute(ATTR_PREV_TABINDEX) == null) {
+                val prev = nativeWidget.getAttribute("tabindex") ?: PREV_TABINDEX_NONE
+                nativeWidget.setAttribute(ATTR_PREV_TABINDEX, prev)
+            }
+            nativeWidget.setAttribute("tabindex", "-1")
+            nativeWidget.tabIndex = -1
+            if (focusedStateFlag || isFocusedState()) {
+                setFocusedState(false)
+            }
+            WebBrowserDomBridge.blurDomElement(nativeWidget)
+        } else {
+            val prev = nativeWidget.getAttribute(ATTR_PREV_TABINDEX)
+            if (prev != null) {
+                if (prev == PREV_TABINDEX_NONE) {
+                    nativeWidget.removeAttribute("tabindex")
+                    nativeWidget.tabIndex = 0
+                } else {
+                    nativeWidget.setAttribute("tabindex", prev)
+                    nativeWidget.tabIndex = prev.toIntOrNull() ?: 0
+                }
+                nativeWidget.removeAttribute(ATTR_PREV_TABINDEX)
+            }
+        }
+    }
+
+    override fun isFocusable(): Boolean = focusableState
+
     override fun setHoveredState(hovered: Boolean) {
         hoveredStateFlag = if (!enabledFlag) false else hovered
     }
@@ -300,10 +345,10 @@ open class WebBaseNativeImpl(
     override fun isHoveredState(): Boolean = if (!enabledFlag) false else hoveredStateFlag
 
     override fun setFocusedState(focused: Boolean) {
-        focusedStateFlag = if (!enabledFlag) false else focused
+        focusedStateFlag = if (!enabledFlag || !focusableState) false else focused
     }
 
-    override fun isFocusedState(): Boolean = if (!enabledFlag) false else focusedStateFlag
+    override fun isFocusedState(): Boolean = if (!enabledFlag || !focusableState) false else focusedStateFlag
 
     override fun setActivePressedState(active: Boolean) {
         activePressedStateFlag = if (!enabledFlag) false else active
@@ -312,7 +357,17 @@ open class WebBaseNativeImpl(
     override fun isActivePressedState(): Boolean = if (!enabledFlag) false else activePressedStateFlag
 
     override fun setOpacity(opacity: Float) {
-        opacityValue = opacity.coerceIn(0f, 1f)
+        val clamped = opacity.coerceIn(0f, 1f)
+        opacityValue = clamped
+        val pendingTarget = activeNativeOpacityTarget
+        if (pendingTarget != null) {
+            if (abs(clamped - pendingTarget) < 1e-4f) {
+                return
+            }
+            activeNativeOpacityTarget = null
+            activeTransitionTokens.remove("opacity")
+            WebBrowserDomBridge.cancelElementPropertyAnimation(nativeWidget, "opacity")
+        }
         if (opacityValue >= 1.0f && "opacity" !in appliedComponentStyleKeys) {
             nativeWidget.setStyle("opacity", null, false)
         } else {
@@ -547,7 +602,60 @@ open class WebBaseNativeImpl(
         spec: CssTransitionSpec,
         onComplete: () -> Unit
     ): Boolean {
-        nativeWidget.setStyle(property, toValue, false)
+        if (isDisposed || !WebBrowserDomBridge.isBrowserEnvironment || nativeWidget.nativeBrowserPeer == null) {
+            return false
+        }
+        val normProp = property.trim().lowercase()
+        if (normProp.isEmpty()) return false
+        val durationMs = spec.durationMs.toInt().coerceAtLeast(0)
+        val delayMs = spec.delayMs.toInt().coerceAtLeast(0)
+        val timingCss = spec.timingFunction.toCssString()
+
+        val token = ++nextTransitionToken
+        activeTransitionTokens[normProp] = token
+        if (normProp == "opacity") {
+            activeNativeOpacityTarget = toValue.trim().toFloatOrNull()?.coerceIn(0f, 1f)
+        }
+
+        val started = WebBrowserDomBridge.animateElementProperty(
+            element = nativeWidget,
+            property = normProp,
+            fromValue = fromValue,
+            toValue = toValue,
+            durationMs = durationMs,
+            delayMs = delayMs,
+            timingCss = timingCss,
+            onComplete = { committed ->
+                val isCurrent = activeTransitionTokens[normProp] == token
+                if (isCurrent) {
+                    activeTransitionTokens.remove(normProp)
+                    if (normProp == "opacity") {
+                        activeNativeOpacityTarget = null
+                    }
+                    if (committed) {
+                        if (normProp == "opacity") {
+                            if (opacityValue >= 1.0f && "opacity" !in appliedComponentStyleKeys) {
+                                nativeWidget.setStyle("opacity", null, false)
+                            } else {
+                                nativeWidget.setStyle("opacity", opacityValue.toString(), false)
+                            }
+                        } else {
+                            nativeWidget.setStyle(normProp, toValue, false)
+                        }
+                    }
+                }
+                onComplete()
+            }
+        )
+        if (!started) {
+            if (activeTransitionTokens[normProp] == token) {
+                activeTransitionTokens.remove(normProp)
+                if (normProp == "opacity") {
+                    activeNativeOpacityTarget = null
+                }
+            }
+            return false
+        }
         return true
     }
 
@@ -568,6 +676,7 @@ open class WebBaseNativeImpl(
         }
     }
     override fun setOnPointerDown(listener: ((PointerEvent) -> Unit)?) { onPointerDownCallback = listener }
+    internal fun hasPointerDownListener(): Boolean = onPointerDownCallback != null
     override fun setOnPointerMove(listener: ((PointerEvent) -> Unit)?) { onPointerMoveCallback = listener }
     override fun setOnPointerUp(listener: ((PointerEvent) -> Unit)?) { onPointerUpCallback = listener }
     override fun setOnPointerEnter(listener: ((PointerEvent) -> Unit)?) { onPointerEnterCallback = listener }
@@ -579,6 +688,16 @@ open class WebBaseNativeImpl(
     internal fun hasKeyUpListener(): Boolean = onKeyUpCallback != null
 
     override fun dispose() {
+        if (isDisposed) return
+        isDisposed = true
+        activeNativeOpacityTarget = null
+        activeTransitionTokens.clear()
+        WebBrowserDomBridge.cancelAllElementPropertyAnimations(nativeWidget)
         nativeWidget.remove()
+    }
+
+    private companion object {
+        const val ATTR_PREV_TABINDEX = "data-genericui-prev-tabindex"
+        const val PREV_TABINDEX_NONE = "__none__"
     }
 }
