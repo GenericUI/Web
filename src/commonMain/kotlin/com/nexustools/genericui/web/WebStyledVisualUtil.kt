@@ -78,6 +78,22 @@ internal object WebStyledVisualUtil {
         effective.textColor?.let {
             setVisualProp("color", it.toCssRgbaString())
         }
+        val placeholderColor = effective.placeholderColor
+        if (placeholderColor != null) {
+            setVisualProp("--gui-placeholder-color", placeholderColor.toCssRgbaString())
+            element.setAttribute("data-has-placeholder-color", "true")
+        } else if (element.hasAttribute("data-has-placeholder-color")) {
+            element.removeAttribute("data-has-placeholder-color")
+        }
+        effective.fontFamily?.takeIf { it.isNotBlank() }?.let {
+            setVisualProp("font-family", it)
+        }
+        effective.fontSizePx?.takeIf { it > 0f }?.let {
+            setVisualProp("font-size", "${it}px")
+        }
+        effective.fontWeightNumeric?.takeIf { it > 0 }?.let {
+            setVisualProp("font-weight", it.toString())
+        }
         if (effective.hasBorder) {
             setVisualProp("border-width", "${effective.borderWidthPx ?: 1f}px")
             setVisualProp("border-style", (effective.borderStyle?.cssValue ?: "solid"))
@@ -96,6 +112,18 @@ internal object WebStyledVisualUtil {
         }
         effective.padding?.let { pad ->
             setVisualProp("padding", "${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px")
+        }
+        effective.widthPx?.takeIf { it > 0 }?.let {
+            setVisualProp("width", "${it}px")
+        }
+        effective.heightPx?.takeIf { it > 0 }?.let {
+            setVisualProp("height", "${it}px")
+        }
+        effective.minWidthPx?.takeIf { it > 0 }?.let {
+            setVisualProp("min-width", "${it}px")
+        }
+        effective.minHeightPx?.takeIf { it > 0 }?.let {
+            setVisualProp("min-height", "${it}px")
         }
         if (isFocused && effective.hasFocusRing) {
             val ringW = effective.focusRingWidthPx ?: 2f

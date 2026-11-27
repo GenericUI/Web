@@ -9,7 +9,7 @@ import com.nexustools.genericui.component.layout.HybridColumnContainer
 import com.nexustools.genericui.component.layout.HybridFoldMode
 import com.nexustools.genericui.component.layout.HybridSplitNavigationContainer
 import com.nexustools.genericui.component.layout.LayeredContainer
-import com.nexustools.genericui.component.layout.StyledContainer
+import com.nexustools.genericui.component.layout.styled.StyledContainer
 import com.nexustools.genericui.component.shell.Window
 import com.nexustools.genericui.component.tabs.TabContainer
 import com.nexustools.genericui.component.tabs.TabPosition
@@ -736,7 +736,7 @@ class WebBackendTest {
         window.setContent(root)
         window.show()
 
-        val glassBtn = com.nexustools.genericui.component.action.StyledButton("Glass").apply {
+        val glassBtn = com.nexustools.genericui.component.action.styled.StyledButton("Glass").apply {
             setBackdropBlur(8)
         }
         val glassBox = StyledContainer().apply {

@@ -85,6 +85,12 @@ class WebTabContainerImpl : WebBaseContainerNativeImpl("genericui:tabcontainer",
 
     override fun addTabNative(tabImpl: TabNativeImpl<*>, contentImpl: NativeImpl<*>, index: Int) {
         val webTab = tabImpl as? WebTabImpl
+        webTab?.onContainerCloseRequested = {
+            val currentIdx = tabImpls.indexOf(tabImpl)
+            if (currentIdx >= 0 && onTabCloseRequestedListener?.invoke(currentIdx) != false) {
+                removeTabNative(currentIdx)
+            }
+        }
         val title = webTab?.titleVal ?: ""
         val tabDom = tabImpl.nativeWidget as? WebDomElement
         val contentDom = (contentImpl.nativeWidget as? WebDomElement)?.resolveMountElement()
@@ -140,6 +146,12 @@ class WebTabContainerImpl : WebBaseContainerNativeImpl("genericui:tabcontainer",
 
     override fun addButtonTabNative(tabImpl: TabNativeImpl<*>, index: Int) {
         val webTab = tabImpl as? WebTabImpl
+        webTab?.onContainerCloseRequested = {
+            val currentIdx = tabImpls.indexOf(tabImpl)
+            if (currentIdx >= 0 && onTabCloseRequestedListener?.invoke(currentIdx) != false) {
+                removeTabNative(currentIdx)
+            }
+        }
         val title = webTab?.titleVal ?: ""
         val tabDom = tabImpl.nativeWidget as? WebDomElement
         webTab?.buttonElement?.apply {

@@ -48,8 +48,10 @@ class WebStyledButtonImpl(
 
     override fun setFocusedState(focused: Boolean) {
         val coerced = if (!isEnabled() || !isFocusable()) false else focused
-        if (focusedFlag != coerced) {
-            focusedFlag = coerced
+        val changed = focusedFlag != coerced
+        focusedFlag = coerced
+        super<WebButtonImpl>.setFocusedState(coerced)
+        if (changed) {
             nativeWidget.setAttribute("data-focused", coerced.toString())
             syncActiveVisualsToDom()
         }
@@ -74,6 +76,7 @@ class WebStyledButtonImpl(
             hoveredFlag = false
             focusedFlag = false
             activePressedFlag = false
+            super<WebButtonImpl>.setFocusedState(false)
             nativeWidget.setAttribute("data-hovered", "false")
             nativeWidget.setAttribute("data-focused", "false")
             nativeWidget.setAttribute("data-active-pressed", "false")

@@ -336,7 +336,7 @@ class WebStyleBootstrapAndThemeTest {
         )
 
         // 2. Verify StyledComponent & StyledSlider (Composite backed by WebStyledContainerImpl)
-        val styledComp = com.nexustools.genericui.component.surface.StyledComponent("custom-swatch")
+        val styledComp = com.nexustools.genericui.component.surface.styled.StyledComponent("custom-swatch")
         styledComp.getStyle().apply {
             setOpacity(0.75f)
             setCursor(com.nexustools.genericui.enums.css.CssCursor.NONE)
@@ -344,7 +344,7 @@ class WebStyleBootstrapAndThemeTest {
             setAnimation("fadeSlideOut 250ms ease-out forwards")
             setBackdropFilter(com.nexustools.genericui.style.css.CssFilter.blur(CssLength.px(6f)))
         }
-        val slider = com.nexustools.genericui.component.form.StyledSlider(value = 0.5, min = 0.0, max = 1.0)
+        val slider = com.nexustools.genericui.component.form.styled.StyledSlider(value = 0.5, min = 0.0, max = 1.0)
         val window = com.nexustools.genericui.component.shell.Window("Composite Web Test")
         window.addChild(styledComp)
         window.addChild(slider)

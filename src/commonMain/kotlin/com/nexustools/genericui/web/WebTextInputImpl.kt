@@ -5,9 +5,10 @@ import com.nexustools.genericui.nativeimpl.form.TextInputNativeImpl
 /**
  * Web implementation of [TextInputNativeImpl] rendered as `<input class="form-control">` or `<textarea class="form-control">`.
  */
-class WebTextInputImpl(
-    multiline: Boolean = false
-) : WebBaseNativeImpl(if (multiline) "textarea" else "input", "form-control"), TextInputNativeImpl<WebDomElement> {
+open class WebTextInputImpl(
+    multiline: Boolean = false,
+    classPrefix: String = "form-control"
+) : WebBaseNativeImpl(if (multiline) "textarea" else "input", classPrefix), TextInputNativeImpl<WebDomElement> {
     private var placeholderText: String = ""
     private var labelText: String? = null
     private var floatingWrapper: WebDomElement? = null
@@ -24,17 +25,27 @@ class WebTextInputImpl(
         }
         nativeWidget.addEventListener("focus") {
             com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = true
+            if (isEnabled() && isFocusable() && !isFocusedState()) {
+                setFocusedState(true)
+            }
         }
         nativeWidget.addEventListener("blur") {
             com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = false
+            if (isFocusedState()) {
+                setFocusedState(false)
+            }
         }
     }
 
     override fun setAttribute(name: String, value: String?) {
         super<WebBaseNativeImpl>.setAttribute(name, value)
-        if (name == "id" && !value.isNullOrBlank()) {
-            nativeWidget.id = value
-            floatingLabelElement?.setAttribute("for", value)
+        if (name == "id") {
+            val normalized = value?.takeIf { it.isNotBlank() }
+            if (normalized != null) {
+                floatingLabelElement?.setAttribute("for", normalized)
+            } else {
+                floatingLabelElement?.removeAttribute("for")
+            }
         }
     }
 

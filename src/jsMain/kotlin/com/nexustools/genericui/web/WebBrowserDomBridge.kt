@@ -515,8 +515,14 @@ actual object WebBrowserDomBridge {
         val peer: dynamic = element.browserPeer ?: return
         if (value == null) {
             peer.removeAttribute(name)
+            if (name == "for" && js("typeof peer.htmlFor !== 'undefined'") as Boolean) {
+                peer.htmlFor = ""
+            }
         } else {
             peer.setAttribute(name, value)
+            if (name == "for" && js("typeof peer.htmlFor !== 'undefined'") as Boolean) {
+                peer.htmlFor = value
+            }
         }
     }
 
@@ -814,6 +820,14 @@ actual object WebBrowserDomBridge {
             return true
         }
         return false
+    }
+
+    actual fun focusDomElement(element: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer: dynamic = element.browserPeer ?: return
+        if (js("typeof document !== 'undefined' && document.activeElement !== peer && typeof peer.focus === 'function'") as Boolean) {
+            peer.focus()
+        }
     }
 
     actual fun blurDomElement(element: WebDomElement) {

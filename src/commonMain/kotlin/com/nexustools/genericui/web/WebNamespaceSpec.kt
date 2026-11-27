@@ -638,6 +638,32 @@ genericui\:modal.modal,
 .genericui-window.modal {
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
+}
+
+.styled-textfield,
+.styled-textarea {
+    box-sizing: border-box;
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.5;
+    padding: 0.375rem 0.75rem;
+    border-style: solid;
+    border-width: 1px;
+    border-color: var(--bs-border-color, #dee2e6);
+    border-radius: 0.375rem;
+    background-color: var(--bs-body-bg, #ffffff);
+    color: var(--bs-body-color, inherit);
+    background-clip: padding-box;
+}
+
+.styled-textarea {
+    resize: vertical;
+}
+
+.styled-textfield[data-has-placeholder-color="true"]::placeholder,
+.styled-textarea[data-has-placeholder-color="true"]::placeholder {
+    color: var(--gui-placeholder-color);
+    opacity: 1;
 }"""
 
     /**

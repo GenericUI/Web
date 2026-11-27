@@ -308,30 +308,33 @@ open class WebBaseNativeImpl(
 
     override fun isEnabled(): Boolean = enabledFlag
 
+    protected open fun resolveFocusTargetElement(): WebDomElement = nativeWidget
+
     override fun setFocusable(focusable: Boolean) {
         focusableState = focusable
+        val focusTarget = resolveFocusTargetElement()
         if (!focusable) {
-            if (nativeWidget.getAttribute(ATTR_PREV_TABINDEX) == null) {
-                val prev = nativeWidget.getAttribute("tabindex") ?: PREV_TABINDEX_NONE
-                nativeWidget.setAttribute(ATTR_PREV_TABINDEX, prev)
+            if (focusTarget.getAttribute(ATTR_PREV_TABINDEX) == null) {
+                val prev = focusTarget.getAttribute("tabindex") ?: PREV_TABINDEX_NONE
+                focusTarget.setAttribute(ATTR_PREV_TABINDEX, prev)
             }
-            nativeWidget.setAttribute("tabindex", "-1")
-            nativeWidget.tabIndex = -1
+            focusTarget.setAttribute("tabindex", "-1")
+            focusTarget.tabIndex = -1
             if (focusedStateFlag || isFocusedState()) {
                 setFocusedState(false)
             }
-            WebBrowserDomBridge.blurDomElement(nativeWidget)
+            WebBrowserDomBridge.blurDomElement(focusTarget)
         } else {
-            val prev = nativeWidget.getAttribute(ATTR_PREV_TABINDEX)
+            val prev = focusTarget.getAttribute(ATTR_PREV_TABINDEX)
             if (prev != null) {
                 if (prev == PREV_TABINDEX_NONE) {
-                    nativeWidget.removeAttribute("tabindex")
-                    nativeWidget.tabIndex = 0
+                    focusTarget.removeAttribute("tabindex")
+                    focusTarget.tabIndex = 0
                 } else {
-                    nativeWidget.setAttribute("tabindex", prev)
-                    nativeWidget.tabIndex = prev.toIntOrNull() ?: 0
+                    focusTarget.setAttribute("tabindex", prev)
+                    focusTarget.tabIndex = prev.toIntOrNull() ?: 0
                 }
-                nativeWidget.removeAttribute(ATTR_PREV_TABINDEX)
+                focusTarget.removeAttribute(ATTR_PREV_TABINDEX)
             }
         }
     }
@@ -345,7 +348,14 @@ open class WebBaseNativeImpl(
     override fun isHoveredState(): Boolean = if (!enabledFlag) false else hoveredStateFlag
 
     override fun setFocusedState(focused: Boolean) {
-        focusedStateFlag = if (!enabledFlag || !focusableState) false else focused
+        val coerced = if (!enabledFlag || !focusableState) false else focused
+        focusedStateFlag = coerced
+        val focusTarget = resolveFocusTargetElement()
+        if (coerced) {
+            WebBrowserDomBridge.focusDomElement(focusTarget)
+        } else {
+            WebBrowserDomBridge.blurDomElement(focusTarget)
+        }
     }
 
     override fun isFocusedState(): Boolean = if (!enabledFlag || !focusableState) false else focusedStateFlag
@@ -389,6 +399,17 @@ open class WebBaseNativeImpl(
     override fun getTooltipText(): String? = tooltipValue
 
     override fun setAttribute(name: String, value: String?) {
+        if (name == "id") {
+            val normalized = value?.takeIf { it.isNotBlank() }
+            if (normalized != null) {
+                nativeWidget.id = normalized
+                nativeWidget.setAttribute("id", normalized)
+            } else {
+                nativeWidget.id = ""
+                nativeWidget.removeAttribute("id")
+            }
+            return
+        }
         if (value != null) {
             nativeWidget.setAttribute(name, value)
         } else {

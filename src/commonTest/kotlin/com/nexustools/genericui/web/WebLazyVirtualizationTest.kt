@@ -2,7 +2,7 @@ package com.nexustools.genericui.web
 
 import com.nexustools.genericui.component.layout.LayerAlignment
 import com.nexustools.genericui.component.layout.LayeredContainer
-import com.nexustools.genericui.component.layout.StyledContainer
+import com.nexustools.genericui.component.layout.styled.StyledContainer
 import com.nexustools.genericui.component.lazy.TreeNode
 import com.nexustools.genericui.component.shell.Window
 import com.nexustools.genericui.core.GenericUI

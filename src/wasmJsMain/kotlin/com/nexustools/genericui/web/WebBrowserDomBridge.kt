@@ -530,6 +530,12 @@ private external fun wasmSetAttr(peer: JsAny, name: String, value: String)
 @JsFun("(peer, name) => { peer.removeAttribute(name); }")
 private external fun wasmRemoveAttr(peer: JsAny, name: String)
 
+@JsFun("(peer, val) => { peer.setAttribute('for', val); if ('htmlFor' in peer) peer.htmlFor = val; }")
+private external fun wasmSetForAttr(peer: JsAny, value: String)
+
+@JsFun("(peer) => { peer.removeAttribute('for'); if ('htmlFor' in peer) peer.htmlFor = ''; }")
+private external fun wasmRemoveForAttr(peer: JsAny)
+
 @JsFun("(peer, text) => { peer.textContent = text; }")
 private external fun wasmSetTextContent(peer: JsAny, text: String)
 
@@ -552,6 +558,11 @@ private external fun wasmSetChecked(peer: JsAny, checked: Boolean)
     "} " +
     "}")
 private external fun wasmSetDisabled(peer: JsAny, disabled: Boolean)
+
+@JsFun("(peer) => { " +
+    "if (typeof document !== 'undefined' && document.activeElement !== peer && typeof peer.focus === 'function') peer.focus(); " +
+    "}")
+private external fun wasmFocusElement(peer: JsAny)
 
 @JsFun("(peer) => { " +
     "if (typeof document !== 'undefined' && document.activeElement === peer && typeof peer.blur === 'function') peer.blur(); " +
@@ -1807,6 +1818,10 @@ actual object WebBrowserDomBridge {
 
     actual fun syncAttribute(element: WebDomElement, name: String, value: String?) {
         val peer = element.browserPeer as? JsAny ?: return
+        if (name == "for") {
+            if (value == null) wasmRemoveForAttr(peer) else wasmSetForAttr(peer, value)
+            return
+        }
         if (value == null) wasmRemoveAttr(peer, name) else wasmSetAttr(peer, name, value)
     }
 
@@ -1956,6 +1971,12 @@ actual object WebBrowserDomBridge {
         if (!isBrowserEnvironment) return false
         val peer = element.browserPeer as? JsAny ?: return false
         return wasmTriggerClick(peer)
+    }
+
+    actual fun focusDomElement(element: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer = element.browserPeer as? JsAny ?: return
+        wasmFocusElement(peer)
     }
 
     actual fun blurDomElement(element: WebDomElement) {

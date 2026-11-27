@@ -31,4 +31,17 @@ class WebTextImpl(
     }
 
     override fun getMaxLines(): Int? = maxLinesValue
+
+    override fun setAttribute(name: String, value: String?) {
+        if (name == "for") {
+            val normalized = value?.takeIf { it.isNotBlank() }
+            if (normalized != null) {
+                nativeWidget.setAttribute("for", normalized)
+            } else {
+                nativeWidget.removeAttribute("for")
+            }
+            return
+        }
+        super<WebBaseNativeImpl>.setAttribute(name, value)
+    }
 }

@@ -56,20 +56,25 @@ class WebTabImpl(
         private set
     var closableVal: Boolean = initialClosable
         private set
+    var pinnedVal: Boolean = false
+        private set
     private var customHeaderImpl: NativeImpl<*>? = null
     private var onCloseClickedListener: (() -> Unit)? = null
+    internal var onContainerCloseRequested: (() -> Unit)? = null
     private var onTitleEditedListener: ((String) -> Unit)? = null
     private var tabClickAction: (() -> Unit)? = null
 
     init {
         nativeWidget.setAttribute("role", "presentation")
+        buttonElement.setAttribute("data-tint-theme", tintImageToThemeVal.toString())
         buttonElement.appendChild(iconSpan)
         buttonElement.appendChild(titleSpan)
         buttonElement.appendChild(badgeSpan)
         buttonElement.appendChild(closeBtn)
         nativeWidget.appendChild(buttonElement)
         closeBtn.addEventListener("click") {
-            onCloseClickedListener?.invoke()
+            val listener = onCloseClickedListener ?: onContainerCloseRequested
+            listener?.invoke()
         }
     }
 
@@ -146,8 +151,10 @@ class WebTabImpl(
             iconSpan.style.remove("margin-bottom")
         }
 
+        iconSpan.style.remove("filter")
         val drawable = Resources.getDrawable(rawIcon)
         val svgSource = drawable?.svgSource?.trim()
+        val lowerIcon = rawIcon.substringBefore('?').substringBefore('#').lowercase()
         when {
             rawIcon.startsWith("<svg", ignoreCase = true) -> {
                 iconSpan.innerHTML = rawIcon
@@ -158,10 +165,11 @@ class WebTabImpl(
             drawable != null && drawable.svgPathDataList.isNotEmpty() -> {
                 val vbW = drawable.viewBoxWidth.toInt().coerceAtLeast(1)
                 val vbH = drawable.viewBoxHeight.toInt().coerceAtLeast(1)
+                val fillAttr = if (tintImageToThemeVal) "currentColor" else "#000000"
                 val paths = drawable.svgPathDataList.joinToString("") { d ->
-                    "<path fill=\"currentColor\" d=\"$d\"/>"
+                    "<path fill=\"$fillAttr\" d=\"$d\"/>"
                 }
-                iconSpan.innerHTML = "<svg class=\"gui-tab-icon\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $vbW $vbH\" width=\"$iconSizePxVal\" height=\"$iconSizePxVal\" fill=\"currentColor\">$paths</svg>"
+                iconSpan.innerHTML = "<svg class=\"gui-tab-icon\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $vbW $vbH\" width=\"$iconSizePxVal\" height=\"$iconSizePxVal\" fill=\"$fillAttr\">$paths</svg>"
             }
             drawable != null && !drawable.base64Data.isNullOrBlank() -> {
                 val mime = when (drawable.format.lowercase()) {
@@ -169,6 +177,8 @@ class WebTabImpl(
                     "jpg", "jpeg" -> "image/jpeg"
                     "webp" -> "image/webp"
                     "gif" -> "image/gif"
+                    "ico" -> "image/x-icon"
+                    "bmp" -> "image/bmp"
                     else -> "image/png"
                 }
                 iconSpan.innerHTML = "<img class=\"gui-tab-icon\" src=\"data:$mime;base64,${drawable.base64Data}\" alt=\"\" style=\"width:${iconSizePxVal}px;height:${iconSizePxVal}px;object-fit:contain;\" />"
@@ -179,8 +189,14 @@ class WebTabImpl(
                 rawIcon.startsWith("https://", ignoreCase = true) ||
                 rawIcon.startsWith("memory://", ignoreCase = true) ||
                 rawIcon.startsWith("/") ||
-                rawIcon.endsWith(".svg", ignoreCase = true) ||
-                rawIcon.endsWith(".png", ignoreCase = true) -> {
+                lowerIcon.endsWith(".svg") ||
+                lowerIcon.endsWith(".png") ||
+                lowerIcon.endsWith(".ico") ||
+                lowerIcon.endsWith(".jpg") ||
+                lowerIcon.endsWith(".jpeg") ||
+                lowerIcon.endsWith(".webp") ||
+                lowerIcon.endsWith(".gif") ||
+                lowerIcon.endsWith(".bmp") -> {
                 iconSpan.innerHTML = "<img class=\"gui-tab-icon\" src=\"$rawIcon\" alt=\"\" style=\"width:${iconSizePxVal}px;height:${iconSizePxVal}px;object-fit:contain;\" />"
             }
             else -> {
@@ -200,7 +216,7 @@ class WebTabImpl(
 
     override fun setClosableNative(closable: Boolean) {
         closableVal = closable
-        closeBtn.style["display"] = if (closable) "inline-block" else "none"
+        closeBtn.style["display"] = if (closable && !pinnedVal) "inline-block" else "none"
     }
 
     override fun setDirtyNative(dirty: Boolean) {
@@ -212,6 +228,8 @@ class WebTabImpl(
     }
 
     override fun setPinnedNative(pinned: Boolean) {
+        pinnedVal = pinned
+        closeBtn.style["display"] = if (closableVal && !pinned) "inline-block" else "none"
         if (pinned) {
             buttonElement.classList.add("tab-pinned")
         } else {

@@ -65,6 +65,7 @@ expect object WebBrowserDomBridge {
     fun isBrowserDarkMode(onSystemThemeChanged: ((Boolean) -> Unit)? = null): Boolean
 
     fun triggerClick(element: WebDomElement): Boolean
+    fun focusDomElement(element: WebDomElement)
     fun blurDomElement(element: WebDomElement)
     fun registerWindowResize(onResize: (Int, Int) -> Unit)
     fun registerWindowKeyEvents(

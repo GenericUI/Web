@@ -41,9 +41,57 @@ class WebCheckboxImpl(
         nativeWidget.appendChild(inputElement)
         nativeWidget.appendChild(labelElement)
 
-        nativeWidget.addEventListener("click") {
+        inputElement.addEventListener("change") {
+            if (isEnabled() && checkedState != inputElement.checked) {
+                setChecked(inputElement.checked)
+            }
+        }
+        inputElement.addEventListener("focus") {
+            if (isEnabled() && isFocusable() && !isFocusedState()) {
+                setFocusedState(true)
+            }
+        }
+        inputElement.addEventListener("blur") {
+            if (isFocusedState()) {
+                setFocusedState(false)
+            }
+        }
+        nativeWidget.addEventListener("click") { origin ->
+            if (!isEnabled()) return@addEventListener
+            if (WebBrowserDomBridge.isBrowserEnvironment) {
+                if (origin === inputElement) return@addEventListener
+                if (origin === labelElement && !labelElement.getAttribute("for").isNullOrBlank()) {
+                    return@addEventListener
+                }
+            }
             setChecked(!checkedState)
         }
+    }
+
+    override fun resolveFocusTargetElement(): WebDomElement = inputElement
+
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        inputElement.disabled = !enabled
+    }
+
+    override fun setAttribute(name: String, value: String?) {
+        if (name == "id") {
+            val normalized = value?.takeIf { it.isNotBlank() }
+            nativeWidget.id = ""
+            nativeWidget.removeAttribute("id")
+            if (normalized != null) {
+                inputElement.id = normalized
+                inputElement.setAttribute("id", normalized)
+                labelElement.setAttribute("for", normalized)
+            } else {
+                inputElement.id = ""
+                inputElement.removeAttribute("id")
+                labelElement.removeAttribute("for")
+            }
+            return
+        }
+        super<WebBaseNativeImpl>.setAttribute(name, value)
     }
 
     override fun setLabel(label: String) {

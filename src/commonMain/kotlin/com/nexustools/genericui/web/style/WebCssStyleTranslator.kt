@@ -198,6 +198,7 @@ object WebCssStyleTranslator {
         CssProperty.ANIMATION_PLAY_STATE -> componentStyle.getAnimationPlayState()
         CssProperty.FILTER -> componentStyle.getFilter()?.toCssString()
         CssProperty.BACKDROP_FILTER -> componentStyle.getBackdropFilter()?.toCssString()
+        else -> componentStyle.getSinglePropertyCssString(prop)
     }
 
     private fun appendComputedStyleFallbacks(

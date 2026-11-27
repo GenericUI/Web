@@ -22,6 +22,7 @@ import com.nexustools.genericui.nativeimpl.feedback.SpinnerNativeImpl
 import com.nexustools.genericui.nativeimpl.form.CheckboxNativeImpl
 import com.nexustools.genericui.nativeimpl.form.RangeSliderNativeImpl
 import com.nexustools.genericui.nativeimpl.form.SelectNativeImpl
+import com.nexustools.genericui.nativeimpl.form.StyledTextInputNativeImpl
 import com.nexustools.genericui.nativeimpl.form.TextInputNativeImpl
 import com.nexustools.genericui.nativeimpl.io.FileSystemNativeImpl
 import com.nexustools.genericui.nativeimpl.layout.ContainerNativeImpl
@@ -154,6 +155,10 @@ class WebNativeFactory(
     override fun createStyledButton(classPrefix: String): StyledButtonNativeImpl<*> = WebStyledButtonImpl(classPrefix)
     override fun createDropdown(): DropdownNativeImpl<*> = WebDropdownImpl()
     override fun createTextInput(multiline: Boolean): TextInputNativeImpl<*> = WebTextInputImpl(multiline)
+    override fun createStyledTextInput(
+        multiline: Boolean,
+        classPrefix: String
+    ): StyledTextInputNativeImpl<*> = WebStyledTextInputImpl(multiline = multiline, classPrefix = classPrefix)
     override fun createSelect(): SelectNativeImpl<*> = WebSelectImpl()
     override fun createCheckbox(switchStyle: Boolean, radioStyle: Boolean): CheckboxNativeImpl<*> = WebCheckboxImpl(switchStyle, radioStyle)
     override fun createRangeSlider(): RangeSliderNativeImpl<*> = WebRangeSliderImpl()
