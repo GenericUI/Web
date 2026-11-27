@@ -32,6 +32,13 @@ class WebStyledComponentImpl(
         }
     }
 
+    override fun setAttribute(name: String, value: String?) {
+        super<WebBaseNativeImpl>.setAttribute(name, value)
+        if (WebBackdropFilterUtil.isBackdropAttributeName(name)) {
+            syncActiveVisualsToDom()
+        }
+    }
+
     override fun setHoveredState(hovered: Boolean) {
         val before = isHoveredState()
         super<WebBaseNativeImpl>.setHoveredState(hovered)
@@ -105,6 +112,21 @@ class WebStyledComponentImpl(
         super<WebBaseNativeImpl>.applyComputedStyle(style)
         syncActiveVisualsToDom()
     }
+
+    override fun resolveCurrentVisuals(): StyledVisualSpec =
+        WebStyledVisualUtil.resolveStyledVisuals(
+            componentStyle = lastComponentStyle,
+            computedStyle = lastComputedStyle,
+            baseVisuals = baseVisualsState,
+            hoverVisuals = hoverVisualsState,
+            focusVisuals = focusVisualsState,
+            activeVisuals = activeVisualsState,
+            disabledVisuals = disabledVisualsState,
+            isEnabled = isEnabled(),
+            isHovered = isHoveredState(),
+            isFocused = isFocusedState(),
+            isActivePressed = isActivePressedState()
+        )
 
     private fun syncInteractiveAttributesAndVisuals() {
         nativeWidget.setAttribute("data-hovered", isHoveredState().toString())

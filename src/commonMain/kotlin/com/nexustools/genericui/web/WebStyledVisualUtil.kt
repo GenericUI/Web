@@ -1,6 +1,10 @@
 package com.nexustools.genericui.web
 
+import com.nexustools.genericui.enums.ui.ThemeMode
+import com.nexustools.genericui.style.css.ComponentStyle
+import com.nexustools.genericui.style.css.ComputedStyle
 import com.nexustools.genericui.style.css.StyledVisualSpec
+import com.nexustools.genericui.style.theme.SystemThemeDetector
 
 /**
  * Shared DOM styling & interactive state helper used by [WebStyledContainerImpl],
@@ -9,6 +13,46 @@ import com.nexustools.genericui.style.css.StyledVisualSpec
  * explicit [com.nexustools.genericui.style.css.ComponentStyle] inline overrides.
  */
 internal object WebStyledVisualUtil {
+
+    fun resolveStyledVisuals(
+        componentStyle: ComponentStyle?,
+        computedStyle: ComputedStyle,
+        baseVisuals: StyledVisualSpec,
+        hoverVisuals: StyledVisualSpec? = null,
+        focusVisuals: StyledVisualSpec? = null,
+        activeVisuals: StyledVisualSpec? = null,
+        disabledVisuals: StyledVisualSpec? = null,
+        isEnabled: Boolean,
+        isHovered: Boolean,
+        isFocused: Boolean,
+        isActivePressed: Boolean
+    ): StyledVisualSpec {
+        val isDark = SystemThemeDetector.detectSystemTheme() == ThemeMode.DARK
+        val computedBase = StyledVisualSpec.fromComponentAndComputed(
+            componentStyle = componentStyle,
+            computedStyle = computedStyle,
+            snapshot = null,
+            darkTheme = isDark
+        )
+        var effective = computedBase.mergeWith(baseVisuals)
+        if (!isEnabled) {
+            val disabledSpec = computedStyle.disabledStyle?.let { StyledVisualSpec.fromComputedStyle(it) }
+            return effective.mergeWith(disabledSpec).mergeWith(disabledVisuals)
+        }
+        if (isFocused) {
+            val focusSpec = computedStyle.focusStyle?.let { StyledVisualSpec.fromComputedStyle(it) }
+            effective = effective.mergeWith(focusSpec).mergeWith(focusVisuals)
+        }
+        if (isHovered) {
+            val hoverSpec = computedStyle.hoverStyle?.let { StyledVisualSpec.fromComputedStyle(it) }
+            effective = effective.mergeWith(hoverSpec).mergeWith(hoverVisuals)
+        }
+        if (isActivePressed) {
+            val activeSpec = computedStyle.activeStyle?.let { StyledVisualSpec.fromComputedStyle(it) }
+            effective = effective.mergeWith(activeSpec).mergeWith(activeVisuals)
+        }
+        return effective
+    }
 
     fun attachInteractiveStateListeners(
         impl: WebBaseNativeImpl,

@@ -534,6 +534,7 @@ open class WebBaseNativeImpl(
     }
 
     override fun applyComponentStyle(style: ComponentStyle) {
+        lastComponentStyle = style
         val newProps = WebCssStyleTranslator.toInlineCssDeclarations(ComputedStyle.EMPTY, style)
         val removedKeys = appliedComponentStyleKeys.filter { it !in newProps }
         for (oldKey in removedKeys) {
@@ -569,6 +570,7 @@ open class WebBaseNativeImpl(
         }
     }
 
+    protected var lastComponentStyle: ComponentStyle? = null
     protected var lastComputedStyle: ComputedStyle = ComputedStyle()
 
     override fun applyComputedStyle(style: ComputedStyle) {

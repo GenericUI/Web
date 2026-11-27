@@ -1,19 +1,34 @@
 package com.nexustools.genericui.web
 
+import com.nexustools.genericui.style.css.CssFilter
 import com.nexustools.genericui.style.css.StyledVisualSpec
 
 /**
  * Shared DOM helper applying CSS `backdrop-filter`, `-webkit-backdrop-filter`, and hardware
- * compositor layer promotion (`transform: translateZ(0)`) for [WebStyledContainerImpl] and
- * [WebStyledButtonImpl].
+ * compositor layer promotion (`transform: translateZ(0)`) for [WebStyledContainerImpl],
+ * [WebStyledComponentImpl], and [WebStyledButtonImpl].
  */
 internal object WebBackdropFilterUtil {
 
     private const val ATTR_PROMOTED = "data-backdrop-compositor-promoted"
 
+    fun isBackdropAttributeName(name: String): Boolean =
+        name.equals("backdrop-filter", ignoreCase = true) ||
+            name.equals("-webkit-backdrop-filter", ignoreCase = true) ||
+            name.equals("backdropFilter", ignoreCase = true) ||
+            name.equals("backdropBlurPx", ignoreCase = true)
+
     fun applyToElement(element: WebDomElement, visuals: StyledVisualSpec) {
-        val backdropCss = visuals.backdropFilter?.takeIf { !it.isNone }?.toCssString()
-            ?: visuals.backdropBlurPx?.takeIf { it > 0f }?.let { "blur(${it}px)" }
+        val attrFilterRaw = element.getAttribute("backdrop-filter")
+            ?: element.getAttribute("-webkit-backdrop-filter")
+            ?: element.getAttribute("backdropFilter")
+        val attrFilter = attrFilterRaw?.let { CssFilter.parse(it) }
+        val attrBlurPx = element.getAttribute("backdropBlurPx")?.toFloatOrNull()
+        val effectiveFilter = CssFilter.backdropBlurOrFilter(
+            attrBlurPx ?: visuals.backdropBlurPx,
+            attrFilter ?: visuals.backdropFilter
+        )
+        val backdropCss = effectiveFilter?.toCssString()
 
         if (backdropCss != null) {
             element.setStyle("backdrop-filter", backdropCss)

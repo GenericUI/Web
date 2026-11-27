@@ -35,6 +35,13 @@ class WebStyledButtonImpl(
         }
     }
 
+    override fun setAttribute(name: String, value: String?) {
+        super<WebButtonImpl>.setAttribute(name, value)
+        if (WebBackdropFilterUtil.isBackdropAttributeName(name)) {
+            syncActiveVisualsToDom()
+        }
+    }
+
     override fun setHoveredState(hovered: Boolean) {
         val coerced = if (!isEnabled()) false else hovered
         if (hoveredFlag != coerced) {
@@ -128,6 +135,21 @@ class WebStyledButtonImpl(
         super<WebButtonImpl>.applyComputedStyle(style)
         syncActiveVisualsToDom()
     }
+
+    override fun resolveCurrentVisuals(): StyledVisualSpec =
+        WebStyledVisualUtil.resolveStyledVisuals(
+            componentStyle = lastComponentStyle,
+            computedStyle = lastComputedStyle,
+            baseVisuals = baseVisualsState,
+            hoverVisuals = hoverVisualsState,
+            focusVisuals = focusVisualsState,
+            activeVisuals = activeVisualsState,
+            disabledVisuals = disabledVisualsState,
+            isEnabled = isEnabled(),
+            isHovered = hoveredFlag,
+            isFocused = focusedFlag,
+            isActivePressed = activePressedFlag
+        )
 
     private fun syncActiveVisualsToDom() {
         WebStyledVisualUtil.applyStyledVisualsToDom(
