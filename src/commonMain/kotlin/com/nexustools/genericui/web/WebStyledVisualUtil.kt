@@ -5,6 +5,7 @@ import com.nexustools.genericui.style.css.ComponentStyle
 import com.nexustools.genericui.style.css.ComputedStyle
 import com.nexustools.genericui.style.css.StyledVisualSpec
 import com.nexustools.genericui.style.theme.SystemThemeDetector
+import com.nexustools.genericui.web.style.WebCssValueSerializer
 
 /**
  * Shared DOM styling & interactive state helper used by [WebStyledContainerImpl],
@@ -115,7 +116,7 @@ internal object WebStyledVisualUtil {
         }
         val gradient = effective.backgroundGradient
         if (gradient != null) {
-            setVisualProp("background-image", gradient.toCssString())
+            setVisualProp("background-image", WebCssValueSerializer.serializeGradient(gradient))
         } else if (baseVisuals.backgroundGradient != null && effective.backgroundColor != null) {
             setVisualProp("background-image", "none")
         }
@@ -186,7 +187,7 @@ internal object WebStyledVisualUtil {
         }
         WebBackdropFilterUtil.applyToElement(element, effective)
         effective.filter?.let {
-            setVisualProp("filter", it.toCssString())
+            setVisualProp("filter", WebCssValueSerializer.serializeFilter(it))
         }
 
         for (staleKey in appliedVisualKeys) {

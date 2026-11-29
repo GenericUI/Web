@@ -1,15 +1,17 @@
 package com.nexustools.genericui.web
 
-import com.nexustools.genericui.io.ByteBuffer
-import com.nexustools.genericui.nativeimpl.io.DatabaseReadableNativeImpl
-import com.nexustools.genericui.nativeimpl.io.DatabaseWritableNativeImpl
-import com.nexustools.genericui.nativeimpl.io.DefaultDatabaseReadableNativeImpl
-import com.nexustools.genericui.nativeimpl.io.DefaultDatabaseWritableNativeImpl
 import com.nexustools.genericui.nativeimpl.system.DefaultDatabaseNativeImpl
 import com.nexustools.genericui.util.db.DatabaseQuery
 import com.nexustools.genericui.util.db.DatabaseRecord
 import com.nexustools.genericui.util.db.DatabaseTableSchema
 import com.nexustools.genericui.util.db.DatabaseValue
+import com.nexustools.knode.buffer.KNodeBuffer
+import com.nexustools.knode.io.KNodeReadable
+import com.nexustools.knode.io.KNodeWritable
+import com.nexustools.knode.loop.KNodeEventLoop
+import com.nexustools.knode.modules.stream.KNodeStream
+import com.nexustools.knode.promise.KNodePromise
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Web (`:web`, `js` + `wasmJs`) implementation of [com.nexustools.genericui.nativeimpl.system.DatabaseNativeImpl]
@@ -100,22 +102,22 @@ class WebDatabaseNativeImpl(
         return removed
     }
 
-    override suspend fun read(table: String, key: String): ByteBuffer? =
+    override suspend fun read(table: String, key: String): KNodeBuffer? =
         getRecord(table, key)?.getBuffer("value")
 
     override suspend fun write(
         table: String,
         key: String,
-        buffer: ByteBuffer,
+        buffer: KNodeBuffer,
         append: Boolean
     ): Boolean {
         if (isDisposed) return false
         val payload = if (append) {
             val existing = read(table, key)?.toByteArray() ?: ByteArray(0)
             val incoming = buffer.toByteArray()
-            ByteBuffer.wrap(if (existing.isEmpty()) incoming else existing + incoming)
+            KNodeBuffer.wrap(if (existing.isEmpty()) incoming else existing + incoming)
         } else {
-            buffer.copy()
+            KNodeBuffer.from(buffer)
         }
         val existingRecord = getRecord(table, key)
         val nextValues = LinkedHashMap<String, DatabaseValue>()
@@ -128,28 +130,21 @@ class WebDatabaseNativeImpl(
         return putRecord(table, DatabaseRecord(key = key, values = nextValues))
     }
 
-    override suspend fun openReadable(table: String, key: String): DatabaseReadableNativeImpl? {
+    override suspend fun openReadable(table: String, key: String): KNodeReadable? {
         val buf = read(table, key) ?: return null
-        return DefaultDatabaseReadableNativeImpl(
-            table = normalizeTableName(table),
-            key = key,
-            initialBytes = buf.toByteArray()
-        )
+        return KNodeStream.readableFromBuffer(buf)
     }
 
     override suspend fun openWritable(
         table: String,
         key: String,
         append: Boolean
-    ): DatabaseWritableNativeImpl {
-        val initial = if (append) read(table, key)?.toByteArray() ?: ByteArray(0) else ByteArray(0)
-        return DefaultDatabaseWritableNativeImpl(
-            table = normalizeTableName(table),
-            key = key,
-            appendMode = append,
-            initialBytes = initial
-        ) { committed ->
-            write(table, key, ByteBuffer.wrap(committed), append = false)
+    ): KNodeWritable {
+        val loop = KNodeEventLoop.current()
+        return KNodeStream.createMemoryWritable { committed ->
+            KNodePromise.async(CoroutineScope(loop.callbackDispatcher), loop) {
+                write(table, key, committed, append = append)
+            }
         }
     }
 
@@ -159,7 +154,7 @@ class WebDatabaseNativeImpl(
     }
 
     override suspend fun byteSize(table: String, key: String): Long =
-        read(table, key)?.size?.toLong() ?: 0L
+        read(table, key)?.length?.toLong() ?: 0L
 
     override suspend fun delete(table: String, key: String): Boolean {
         if (isDisposed) return false
@@ -199,7 +194,7 @@ class WebDatabaseNativeImpl(
         val records = WebBrowserDomBridge.idbDatabaseGetAllRecords(indexedDbName, norm)
         var total = 0L
         for (rec in records) {
-            total += rec.getBuffer("value")?.size?.toLong() ?: 0L
+            total += rec.getBuffer("value")?.length?.toLong() ?: 0L
         }
         return total
     }

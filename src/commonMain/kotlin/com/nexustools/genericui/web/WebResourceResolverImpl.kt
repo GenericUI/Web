@@ -1,9 +1,5 @@
 package com.nexustools.genericui.web
 
-import com.nexustools.genericui.io.ByteBuffer
-import com.nexustools.genericui.io.Readable
-import com.nexustools.genericui.io.ReadableByteBuffer
-import com.nexustools.genericui.net.http.HttpRequest
 import com.nexustools.genericui.res.DataUrlCodec
 import com.nexustools.genericui.res.DrawableResource
 import com.nexustools.genericui.res.Resources
@@ -11,6 +7,9 @@ import com.nexustools.genericui.resources.ResourceType
 import com.nexustools.genericui.resources.DefaultResourceResolverNativeImpl
 import com.nexustools.genericui.resources.ResourceID
 import com.nexustools.genericui.style.css.StyleSheetRegistry
+import com.nexustools.knode.KNode
+import com.nexustools.knode.io.KNodeReadable
+import com.nexustools.knode.modules.stream.KNodeStream
 
 /**
  * Web (`:web`) implementation of [com.nexustools.genericui.resources.ResourceResolverNativeImpl]
@@ -29,15 +28,19 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
     override fun resolveString(resId: ResourceID): String? =
         getText(resId) ?: super.resolveString(resId)
 
-    override suspend fun openResourceStream(resId: ResourceID): Readable? {
-        resolveBytes(resId)?.let { return ReadableByteBuffer(ByteBuffer.wrap(it)) }
-        resolveString(resId)?.let { return ReadableByteBuffer(ByteBuffer.wrap(it.encodeToByteArray())) }
-        if (WebBrowserDomBridge.isBrowserEnvironment || WebBrowserDomBridge.browserFetchHook != null) {
+    override suspend fun openResourceStream(resId: ResourceID): KNodeReadable? {
+        resolveBytes(resId)?.let { return KNodeStream.readableFromBytes(it) }
+        resolveString(resId)?.let { return KNodeStream.readableFromBytes(it.encodeToByteArray()) }
+        if (WebBrowserDomBridge.isBrowserEnvironment) {
             val url = resolveUrl(resId)
             if (url.isNotBlank() && !DataUrlCodec.isDataUrl(url)) {
-                val response = WebHttpClientNativeImpl().execute(HttpRequest(url = url))
-                if (response.isSuccessful) {
-                    return response
+                try {
+                    val response = KNode.fetch.fetch(url).await()
+                    if (response.ok) {
+                        val buffer = response.bytes().await()
+                        return KNodeStream.readableFromBuffer(buffer)
+                    }
+                } catch (_: Throwable) {
                 }
             }
         }
@@ -45,10 +48,10 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
     }
 
     /**
-     * Asynchronously opens a [Readable] stream for a numeric resource ID [resId]
+     * Asynchronously opens a [KNodeReadable] stream for a numeric resource ID [resId]
      * from [WebBrowserDomBridge] preloaded resources or [Resources.activeTable].
      */
-    suspend fun openResourceStream(resId: Int): Readable? {
+    suspend fun openResourceStream(resId: Int): KNodeReadable? {
         val registered = Resources.activeTable.findResourceId(resId)
         if (registered != null) {
             return openResourceStream(registered)
@@ -235,7 +238,11 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
             for (key in candidateKeysFor(registered, id)) {
                 WebBrowserDomBridge.getPreloadedResourceText(key)?.let { return it }
                 WebBrowserDomBridge.getPreloadedResourceBytes(key)?.let { bytes ->
-                    return runCatching { bytes.decodeToString() }.getOrNull()
+                    return try {
+                        bytes.decodeToString()
+                    } catch (_: Throwable) {
+                        null
+                    }
                 }
                 WebBrowserDomBridge.getPreloadedResourceDataUrl(key)?.let { url ->
                     DataUrlCodec.decodeUtf8Text(url)?.let { return it }
@@ -253,7 +260,11 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                 Resources.activeTable.getDrawable(registered)?.svgSource?.let { return it }
             }
             Resources.activeTable.getRawBytes(registered)?.let { bytes ->
-                return runCatching { bytes.decodeToString() }.getOrNull()
+                return try {
+                    bytes.decodeToString()
+                } catch (_: Throwable) {
+                    null
+                }
             }
             return null
         }
@@ -410,9 +421,11 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
             ) {
                 return "image/webp"
             }
-            val head = runCatching {
+            val head = try {
                 bytes.copyOfRange(0, minOf(bytes.size, 128)).decodeToString().trimStart()
-            }.getOrNull()
+            } catch (_: Throwable) {
+                null
+            }
             if (head != null && (head.startsWith("<svg", ignoreCase = true) || head.contains("<svg", ignoreCase = true))) {
                 return "image/svg+xml"
             }

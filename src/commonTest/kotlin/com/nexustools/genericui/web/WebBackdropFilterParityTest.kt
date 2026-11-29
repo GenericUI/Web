@@ -7,15 +7,15 @@ import com.nexustools.genericui.style.css.CssFilter
 import com.nexustools.genericui.style.css.CssLength
 import com.nexustools.genericui.style.css.CssShadow
 import com.nexustools.genericui.style.css.StyledVisualSpec
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import com.nexustools.knode.jest.dsl.JestSuite
+import com.nexustools.knode.jest.dsl.JestSuiteNode
+import com.nexustools.knode.jest.dsl.jestSuite
 
-class WebBackdropFilterParityTest {
+@JestSuite
+val webBackdropFilterParitySuite: JestSuiteNode = jestSuite("WebBackdropFilterParityTest") {
 
-    @Test
-    fun backdropBlurOrFilterCombinesLegacyBlurPxAndNonBlurFilterAcrossStyles() {
+    it("backdropBlurOrFilterCombinesLegacyBlurPxAndNonBlurFilterAcrossStyles") {
+
         val el = WebDomElement("div")
         val combined = StyledVisualSpec(
             backdropBlurPx = 14f,
@@ -28,16 +28,16 @@ class WebBackdropFilterParityTest {
         WebBackdropFilterUtil.applyToElement(el, combined)
 
         val expected = "blur(14px) brightness(1.2) contrast(1.1) saturate(1.4)"
-        assertEquals(expected, el.getStyle("backdrop-filter"))
-        assertEquals(expected, el.getStyle("-webkit-backdrop-filter"))
-        assertTrue(el.getStyle("transform")?.contains("translateZ(0)") == true)
+        expect(el.getStyle("backdrop-filter")).toEqual(expected)
+        expect(el.getStyle("-webkit-backdrop-filter")).toEqual(expected)
+        expect(el.getStyle("transform")?.contains("translateZ(0)") == true).toBe(true)
 
         val allTenOps = CssFilter(
             blur = CssLength.px(22f),
             brightness = 1.1f,
             contrast = 1.2f,
             grayscale = 0.25f,
-            hueRotateDeg = 45f,
+            hueRotate = CssLength.deg(45f),
             invert = 0.1f,
             opacity = 0.85f,
             saturate = 1.4f,
@@ -51,26 +51,28 @@ class WebBackdropFilterParityTest {
         )
         WebBackdropFilterUtil.applyToElement(el, StyledVisualSpec(backdropFilter = allTenOps))
         val css = el.getStyle("backdrop-filter")!!
-        assertTrue(css.contains("blur(22px)"))
-        assertTrue(css.contains("brightness(1.1)"))
-        assertTrue(css.contains("contrast(1.2)"))
-        assertTrue(css.contains("grayscale(0.25)"))
-        assertTrue(css.contains("hue-rotate(45deg)"))
-        assertTrue(css.contains("invert(0.1)"))
-        assertTrue(css.contains("opacity(0.85)"))
-        assertTrue(css.contains("saturate(1.4)"))
-        assertTrue(css.contains("sepia(0.2)"))
-        assertTrue(css.contains("drop-shadow("))
-        assertEquals(css, el.getStyle("-webkit-backdrop-filter"))
+        expect(css.contains("blur(22px)")).toBe(true)
+        expect(css.contains("brightness(1.1)")).toBe(true)
+        expect(css.contains("contrast(1.2)")).toBe(true)
+        expect(css.contains("grayscale(0.25)")).toBe(true)
+        expect(css.contains("hue-rotate(45deg)")).toBe(true)
+        expect(css.contains("invert(0.1)")).toBe(true)
+        expect(css.contains("opacity(0.85)")).toBe(true)
+        expect(css.contains("saturate(1.4)")).toBe(true)
+        expect(css.contains("sepia(0.2)")).toBe(true)
+        expect(css.contains("drop-shadow(")).toBe(true)
+        expect(el.getStyle("-webkit-backdrop-filter")).toEqual(css)
 
         WebBackdropFilterUtil.applyToElement(el, StyledVisualSpec(backdropFilter = CssFilter.NONE))
-        assertNull(el.getStyle("backdrop-filter"))
-        assertNull(el.getStyle("-webkit-backdrop-filter"))
-        assertNull(el.getStyle("transform"))
+        expect(el.getStyle("backdrop-filter")).toBeNull()
+        expect(el.getStyle("-webkit-backdrop-filter")).toBeNull()
+        expect(el.getStyle("transform")).toBeNull()
+
     }
 
-    @Test
-    fun setAttributeAndComputedStatePropagationParityAcrossWebStyledWidgets() {
+
+    it("setAttributeAndComputedStatePropagationParityAcrossWebStyledWidgets") {
+
         val container = WebStyledContainerImpl()
         val component = WebStyledComponentImpl()
         val button = WebStyledButtonImpl()
@@ -78,22 +80,22 @@ class WebBackdropFilterParityTest {
         val impls: List<WebBaseNativeImpl> = listOf(container, component, button)
         for (impl in impls) {
             impl.setAttribute("backdrop-filter", "blur(22px) saturate(1.4)")
-            assertEquals("blur(22px) saturate(1.4)", impl.nativeWidget.getStyle("backdrop-filter"))
-            assertEquals("blur(22px) saturate(1.4)", impl.nativeWidget.getStyle("-webkit-backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toEqual("blur(22px) saturate(1.4)")
+            expect(impl.nativeWidget.getStyle("-webkit-backdrop-filter")).toEqual("blur(22px) saturate(1.4)")
 
             impl.setAttribute("backdrop-filter", null)
             impl.setAttribute("backdropFilter", "invert(1) opacity(0.5)")
-            assertEquals("invert(1) opacity(0.5)", impl.nativeWidget.getStyle("backdrop-filter"))
-            assertEquals("invert(1) opacity(0.5)", impl.nativeWidget.getStyle("-webkit-backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toEqual("invert(1) opacity(0.5)")
+            expect(impl.nativeWidget.getStyle("-webkit-backdrop-filter")).toEqual("invert(1) opacity(0.5)")
 
             impl.setAttribute("backdropFilter", null)
             impl.setAttribute("backdropBlurPx", "16")
-            assertEquals("blur(16px)", impl.nativeWidget.getStyle("backdrop-filter"))
-            assertEquals("blur(16px)", impl.nativeWidget.getStyle("-webkit-backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toEqual("blur(16px)")
+            expect(impl.nativeWidget.getStyle("-webkit-backdrop-filter")).toEqual("blur(16px)")
 
             impl.setAttribute("backdropBlurPx", null)
-            assertNull(impl.nativeWidget.getStyle("backdrop-filter"))
-            assertNull(impl.nativeWidget.getStyle("-webkit-backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toBeNull()
+            expect(impl.nativeWidget.getStyle("-webkit-backdrop-filter")).toBeNull()
         }
 
         val stateStyle = ComputedStyle(
@@ -109,14 +111,14 @@ class WebBackdropFilterParityTest {
         button.applyComputedStyle(stateStyle)
 
         for (impl in impls) {
-            assertEquals("blur(6px)", impl.nativeWidget.getStyle("backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toEqual("blur(6px)")
         }
 
         container.setHoveredState(true)
         component.setHoveredState(true)
         button.setHoveredState(true)
         for (impl in impls) {
-            assertEquals("blur(14px) saturate(1.5)", impl.nativeWidget.getStyle("backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toEqual("blur(14px) saturate(1.5)")
         }
 
         container.setHoveredState(false)
@@ -126,7 +128,7 @@ class WebBackdropFilterParityTest {
         component.setFocusedState(true)
         button.setFocusedState(true)
         for (impl in impls) {
-            assertEquals("blur(10px) brightness(1.2)", impl.nativeWidget.getStyle("backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toEqual("blur(10px) brightness(1.2)")
         }
 
         container.setFocusedState(false)
@@ -136,22 +138,23 @@ class WebBackdropFilterParityTest {
         component.setActivePressedState(true)
         button.setActivePressedState(true)
         for (impl in impls) {
-            assertEquals("blur(8px) contrast(1.3)", impl.nativeWidget.getStyle("backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toEqual("blur(8px) contrast(1.3)")
         }
 
         container.setEnabled(false)
         component.setEnabled(false)
         button.setEnabled(false)
         for (impl in impls) {
-            assertEquals("grayscale(1) opacity(0.4)", impl.nativeWidget.getStyle("backdrop-filter"))
+            expect(impl.nativeWidget.getStyle("backdrop-filter")).toEqual("grayscale(1) opacity(0.4)")
         }
 
         // ComponentStyle on WebStyledContainerImpl also resolves cleanly
         val styleContainer = WebStyledContainerImpl()
         styleContainer.applyComponentStyle(ComponentStyle().apply {
-            setBackdropFilter(CssFilter.parse("blur(18px) sepia(0.5)"))
+            backdropFilter = CssFilter.parse("blur(18px) sepia(0.5)")
         })
-        assertEquals("blur(18px) sepia(0.5)", styleContainer.nativeWidget.getStyle("backdrop-filter"))
-        assertEquals("blur(18px) sepia(0.5)", styleContainer.nativeWidget.getStyle("-webkit-backdrop-filter"))
+        expect(styleContainer.nativeWidget.getStyle("backdrop-filter")).toEqual("blur(18px) sepia(0.5)")
+        expect(styleContainer.nativeWidget.getStyle("-webkit-backdrop-filter")).toEqual("blur(18px) sepia(0.5)")
+
     }
 }

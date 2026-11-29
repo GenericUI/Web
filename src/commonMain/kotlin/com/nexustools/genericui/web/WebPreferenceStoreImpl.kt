@@ -1,9 +1,9 @@
 package com.nexustools.genericui.web
 
 import com.nexustools.genericui.component.system.PreferenceChangeListener
-import com.nexustools.genericui.component.system.PreferenceElement
-import com.nexustools.genericui.component.system.PreferenceObjectCodec
 import com.nexustools.genericui.nativeimpl.system.PreferenceStoreNativeImpl
+import com.nexustools.knode.codecs.BinaryObjectCodec
+import com.nexustools.knode.codecs.BinaryValue
 
 /**
  * Web (`js` + `wasmJs`) implementation of [PreferenceStoreNativeImpl] backed by `window.localStorage`
@@ -44,8 +44,11 @@ class WebPreferenceStoreImpl(
                 notifyListeners(logicalKey, null)
             } else {
                 fallbackStorage[logicalKey] = newValue
-                val parsed = runCatching { PreferenceObjectCodec.fromJson(newValue) }
-                    .getOrDefault(newValue)
+                val parsed = try {
+                    BinaryObjectCodec.jsonToValue(newValue).toPlainValue()
+                } catch (_: Throwable) {
+                    newValue
+                }
                 notifyListeners(logicalKey, parsed)
             }
         }
@@ -57,25 +60,28 @@ class WebPreferenceStoreImpl(
     fun fromStorageKey(rawKey: String): String =
         rawKey.removePrefix(KEY_PREFIX)
 
-    override fun writeElement(key: String, element: PreferenceElement) {
+    override fun writeValue(key: String, value: BinaryValue) {
         val logicalKey = fromStorageKey(key)
-        if (element.isNull) {
+        if (value.isNull) {
             remove(logicalKey)
             return
         }
-        val json = PreferenceObjectCodec.elementToJson(element)
+        val json = BinaryObjectCodec.valueToJson(value)
         fallbackStorage[logicalKey] = json
         WebBrowserDomBridge.localStorageSetItem(toStorageKey(logicalKey), json)
-        notifyListeners(logicalKey, element.toPlainValue())
+        notifyListeners(logicalKey, value.toPlainValue())
     }
 
-    override fun readElement(key: String): PreferenceElement? {
+    override fun readValue(key: String): BinaryValue? {
         val logicalKey = fromStorageKey(key)
         val raw = WebBrowserDomBridge.localStorageGetItem(toStorageKey(logicalKey))
             ?: fallbackStorage[logicalKey]
             ?: return null
-        return runCatching { PreferenceObjectCodec.fromJsonElement(raw) }
-            .getOrElse { PreferenceElement.ofString(raw) }
+        return try {
+            BinaryObjectCodec.jsonToValue(raw)
+        } catch (_: Throwable) {
+            BinaryValue.ofString(raw)
+        }
     }
 
     override fun contains(key: String): Boolean {

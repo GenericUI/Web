@@ -2,7 +2,7 @@ package com.nexustools.genericui.web
 
 import com.nexustools.genericui.component.fragment.FragmentBundle
 import com.nexustools.genericui.component.fragment.helper.FragmentHistoryBridge
-import com.nexustools.genericui.component.system.PreferenceObjectCodec
+import com.nexustools.knode.codecs.BinaryObjectCodec
 
 /**
  * Web (`:web`) implementation of [FragmentHistoryBridge] that synchronizes [Fragment] navigation
@@ -90,13 +90,17 @@ class WebFragmentHistoryBridge : FragmentHistoryBridge {
             if (longKeys.isNotEmpty()) {
                 encodedMap[LONG_KEYS_META] = longKeys
             }
-            return PreferenceObjectCodec.toJson(encodedMap)
+            return BinaryObjectCodec.valueToJson(BinaryObjectCodec.toValue(encodedMap))
         }
 
         @Suppress("UNCHECKED_CAST")
         fun deserializeBundle(json: String?): FragmentBundle? {
             if (json.isNullOrBlank()) return null
-            val decoded = runCatching { PreferenceObjectCodec.fromJson(json) }.getOrNull() as? Map<String, Any?>
+            val decoded = try {
+                BinaryObjectCodec.jsonToValue(json).toPlainValue()
+            } catch (_: Throwable) {
+                null
+            } as? Map<String, Any?>
                 ?: return null
             val longKeys = (decoded[LONG_KEYS_META] as? List<*>)?.filterIsInstance<String>()?.toSet().orEmpty()
             val bundle = FragmentBundle()

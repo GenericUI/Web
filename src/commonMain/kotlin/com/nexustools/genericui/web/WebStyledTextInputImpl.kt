@@ -36,19 +36,12 @@ class WebStyledTextInputImpl(
         }
     }
 
-    override fun setType(type: BootstrapType?) = Unit
-
-    override fun setBackgroundType(type: BootstrapType?) = Unit
-
-    override fun setTextColorType(type: BootstrapType?) = Unit
-
-    override fun setBorderType(type: BootstrapType?) = Unit
-
     override fun applyComponentBootstrap(bootstrap: ComponentBootstrap) {
         super<WebTextInputImpl>.applyComponentBootstrap(bootstrap)
-        if (getType() != null || getBackgroundType() != null || getTextColorType() != null || getBorderType() != null) {
+        val snap = currentSnapshot()
+        if (snap.type != null || snap.backgroundType != null || snap.textColorType != null || snap.borderType != null) {
             applySnapshot(
-                currentSnapshot().copy(
+                snap.copy(
                     type = null,
                     backgroundType = null,
                     textColorType = null,

@@ -5,7 +5,6 @@ import com.nexustools.genericui.component.layout.LayoutFactory
 import com.nexustools.genericui.core.NativeFactory
 import com.nexustools.genericui.enums.bootstrap.BootstrapType
 import com.nexustools.genericui.enums.system.BackendTarget
-import com.nexustools.genericui.exception.RawSocketUnsupportedException
 import com.nexustools.genericui.image.ImageLoader
 import com.nexustools.genericui.nativeimpl.action.ButtonNativeImpl
 import com.nexustools.genericui.nativeimpl.action.DropdownNativeImpl
@@ -24,7 +23,6 @@ import com.nexustools.genericui.nativeimpl.form.RangeSliderNativeImpl
 import com.nexustools.genericui.nativeimpl.form.SelectNativeImpl
 import com.nexustools.genericui.nativeimpl.form.StyledTextInputNativeImpl
 import com.nexustools.genericui.nativeimpl.form.TextInputNativeImpl
-import com.nexustools.genericui.nativeimpl.io.FileSystemNativeImpl
 import com.nexustools.genericui.nativeimpl.layout.ContainerNativeImpl
 import com.nexustools.genericui.nativeimpl.layout.DividerNativeImpl
 import com.nexustools.genericui.nativeimpl.layout.ScrollViewNativeImpl
@@ -34,10 +32,6 @@ import com.nexustools.genericui.nativeimpl.lazy.LazyListNativeImpl
 import com.nexustools.genericui.nativeimpl.lazy.TreeViewNativeImpl
 import com.nexustools.genericui.nativeimpl.navigation.BottomNavigationBarNativeImpl
 import com.nexustools.genericui.nativeimpl.navigation.NavbarNativeImpl
-import com.nexustools.genericui.nativeimpl.net.HttpClientNativeImpl
-import com.nexustools.genericui.nativeimpl.net.TcpSocketNativeImpl
-import com.nexustools.genericui.nativeimpl.net.UdpSocketNativeImpl
-import com.nexustools.genericui.nativeimpl.net.WebSocketNativeImpl
 import com.nexustools.genericui.nativeimpl.tabs.TabContainerNativeImpl
 import com.nexustools.genericui.nativeimpl.tabs.TabNativeImpl
 import com.nexustools.genericui.nativeimpl.overlay.PopoverNativeImpl
@@ -47,6 +41,8 @@ import com.nexustools.genericui.nativeimpl.system.*
 import com.nexustools.genericui.nativeimpl.typography.MarkdownViewNativeImpl
 import com.nexustools.genericui.nativeimpl.typography.TextNativeImpl
 import com.nexustools.genericui.threading.UiThreadDispatcherNativeImpl
+import com.nexustools.knode.loop.KNodeEventLoop
+import com.nexustools.knode.web.KNodeWebRuntime
 
 /**
  * Web (`js` + `wasmJs`) implementation of [NativeFactory].
@@ -195,7 +191,6 @@ class WebNativeFactory(
         WebUserDirectoryNativeImpl(appName = appName, subdirectory = subdirectory, scheme = "config")
     override fun createCacheDirectory(appName: String, subdirectory: String): UserDirectoryNativeImpl =
         WebUserDirectoryNativeImpl(appName = appName, subdirectory = subdirectory, scheme = "cache")
-    override fun createFileSystem(): FileSystemNativeImpl = WebFileSystemNativeImpl()
     override fun createDatabase(
         databaseName: String,
         filePath: String?,
@@ -208,14 +203,7 @@ class WebNativeFactory(
     override fun createResourceResolver(): com.nexustools.genericui.resources.ResourceResolverNativeImpl =
         WebResourceResolverImpl()
 
-    // Async Networking (TCP, UDP, HTTP/HTTPS, WebSocket)
-    override fun supportsTcp(): Boolean = false
-    override fun supportsUdp(): Boolean = false
-    override fun supportsMulticastUdp(): Boolean = false
-    override fun createTcpSocket(): TcpSocketNativeImpl =
-        throw RawSocketUnsupportedException("tcp", backendTarget.displayName)
-    override fun createUdpSocket(): UdpSocketNativeImpl =
-        throw RawSocketUnsupportedException("udp", backendTarget.displayName)
-    override fun createHttpClient(): HttpClientNativeImpl = WebHttpClientNativeImpl()
-    override fun createWebSocket(): WebSocketNativeImpl = WebWebSocketNativeImpl()
+    override fun configureKNodeRuntime(eventLoop: KNodeEventLoop) {
+        KNodeWebRuntime.install(eventLoop = eventLoop)
+    }
 }

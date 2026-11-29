@@ -219,7 +219,7 @@ class WebDialogWindowImpl :
         }
     }
 
-    override fun setPreferredSize(size: Size?) {
+    private fun updatePreferredDialogSize(size: Size?) {
         preferredDialogSize = size
         updateDialogDimensions()
         // Keep nativeWidget full-screen; never shrink the .modal overlay container to preferredSize
@@ -228,7 +228,7 @@ class WebDialogWindowImpl :
     }
 
     override fun setBounds(x: Int, y: Int, width: Int, height: Int) {
-        setPreferredSize(Size(width, height))
+        updatePreferredDialogSize(Size(width, height))
     }
 
     override fun applyComponentStyle(style: ComponentStyle) {

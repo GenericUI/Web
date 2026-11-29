@@ -481,7 +481,11 @@ actual object WebBrowserDomBridge {
             isTargetTextInput = isEditable
         )
         if (ev != null) {
-            runCatching { ev.__genericUiKeyEvent = created }
+            try {
+                ev.__genericUiKeyEvent = created
+            } catch (_: Throwable) {
+                // Ignore non-extensible event objects
+            }
         }
         return created
     }
@@ -595,6 +599,46 @@ actual object WebBrowserDomBridge {
         if (kotlin.math.abs(current - scrollLeft) > 1.0) {
             peer.scrollLeft = scrollLeft
         }
+    }
+
+    actual fun scrollTo(element: WebDomElement, x: Int, y: Int, smooth: Boolean) {
+        val peer: dynamic = element.browserPeer ?: return
+        if (smooth && js("typeof peer.scrollTo === 'function'") as Boolean) {
+            try {
+                val opts: dynamic = js("({})")
+                opts.left = x
+                opts.top = y
+                opts.behavior = "smooth"
+                peer.scrollTo(opts)
+                return
+            } catch (_: Throwable) {
+                // Fall back to direct assignment
+            }
+        }
+        peer.scrollLeft = x
+        peer.scrollTop = y
+    }
+
+    actual fun getScrollLeft(element: WebDomElement, fallback: Int): Int {
+        val peer: dynamic = element.browserPeer ?: return fallback
+        return (peer.scrollLeft as? Number)?.toInt() ?: fallback
+    }
+
+    actual fun getScrollTop(element: WebDomElement, fallback: Int): Int {
+        val peer: dynamic = element.browserPeer ?: return fallback
+        return (peer.scrollTop as? Number)?.toInt() ?: fallback
+    }
+
+    actual fun getScrollWidth(element: WebDomElement, fallback: Int): Int {
+        val peer: dynamic = element.browserPeer ?: return fallback
+        val sw = (peer.scrollWidth as? Number)?.toInt() ?: 0
+        return if (sw > 0) sw else fallback
+    }
+
+    actual fun getScrollHeight(element: WebDomElement, fallback: Int): Int {
+        val peer: dynamic = element.browserPeer ?: return fallback
+        val sh = (peer.scrollHeight as? Number)?.toInt() ?: 0
+        return if (sh > 0) sh else fallback
     }
 
     private fun resolveContainerTarget(parent: WebDomElement): dynamic {
@@ -1169,46 +1213,18 @@ actual object WebBrowserDomBridge {
         return defaultValue
     }
 
-    actual fun sendHttpRequest(
-        url: String,
-        method: String,
-        contentType: String?,
-        body: String?,
-        onSuccess: (String) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        if (!isBrowserEnvironment || !(js("typeof XMLHttpRequest !== 'undefined'") as Boolean)) {
-            onError("XMLHttpRequest is not available")
-            return
-        }
-        val request: dynamic = js("new XMLHttpRequest()")
-        request.addEventListener("load", {
-            val responseText = (request.responseText as? String) ?: ""
-            onSuccess(responseText)
-        })
-        request.addEventListener("error", {
-            onError("Network request failed for $url")
-        })
-        request.open(method, url)
-        if (contentType != null) {
-            request.setRequestHeader("Content-Type", contentType)
-        }
-        if (body != null) {
-            request.send(body)
-        } else {
-            request.send()
-        }
-    }
-
     actual val hasLocalStorage: Boolean
         get() = isBrowserEnvironment && (js("typeof window.localStorage !== 'undefined' && window.localStorage !== null") as Boolean)
 
     actual fun localStorageGetItem(key: String): String? {
         if (hasLocalStorage) {
-            runCatching {
+            val stored = try {
                 val ls: dynamic = js("window.localStorage")
                 ls.getItem(key) as? String
-            }.getOrNull()?.let { return it }
+            } catch (_: Throwable) {
+                null
+            }
+            if (stored != null) return stored
         }
         return headlessLocalStorage[key]
     }
@@ -1216,43 +1232,51 @@ actual object WebBrowserDomBridge {
     actual fun localStorageSetItem(key: String, value: String): Boolean {
         headlessLocalStorage[key] = value
         if (!hasLocalStorage) return true
-        return runCatching {
+        return try {
             val ls: dynamic = js("window.localStorage")
             ls.setItem(key, value)
             true
-        }.getOrDefault(true)
+        } catch (_: Throwable) {
+            true
+        }
     }
 
     actual fun localStorageRemoveItem(key: String): Boolean {
         val existedInHeadless = headlessLocalStorage.remove(key) != null
         if (!hasLocalStorage) return existedInHeadless
-        return runCatching {
+        return try {
             val ls: dynamic = js("window.localStorage")
             ls.removeItem(key)
             true
-        }.getOrDefault(existedInHeadless)
+        } catch (_: Throwable) {
+            existedInHeadless
+        }
     }
 
     actual fun localStorageClear(): Boolean {
         headlessLocalStorage.clear()
         if (!hasLocalStorage) return true
-        return runCatching {
+        return try {
             val ls: dynamic = js("window.localStorage")
             ls.clear()
             true
-        }.getOrDefault(true)
+        } catch (_: Throwable) {
+            true
+        }
     }
 
     actual fun localStorageKeys(): List<String> {
         val out = LinkedHashSet<String>()
         if (hasLocalStorage) {
-            runCatching {
+            try {
                 val ls: dynamic = js("window.localStorage")
                 val len = (ls.length as? Number)?.toInt() ?: 0
                 for (i in 0 until len) {
                     val k = ls.key(i) as? String
                     if (k != null) out.add(k)
                 }
+            } catch (_: Throwable) {
+                // Ignore localStorage security errors
             }
         }
         out.addAll(headlessLocalStorage.keys)
@@ -1278,18 +1302,22 @@ actual object WebBrowserDomBridge {
 
     actual fun getLocationHash(): String {
         if (!isBrowserEnvironment) return headlessCurrentHash
-        return runCatching {
+        return try {
             val raw = (js("window.location.hash") as? String).orEmpty()
             raw.removePrefix("#")
-        }.getOrDefault(headlessCurrentHash)
+        } catch (_: Throwable) {
+            headlessCurrentHash
+        }
     }
 
     actual fun getLocationSearch(): String {
         headlessLocationSearch?.let { return it }
         if (!isBrowserEnvironment) return ""
-        return runCatching {
+        return try {
             (js("window.location.search") as? String).orEmpty()
-        }.getOrDefault("")
+        } catch (_: Throwable) {
+            ""
+        }
     }
 
     actual fun setHeadlessLocationSearch(search: String?) {
@@ -1306,9 +1334,11 @@ actual object WebBrowserDomBridge {
             }
             return
         }
-        runCatching {
+        try {
             val win: dynamic = js("window")
             win.location.hash = if (clean.isEmpty()) "" else "#$clean"
+        } catch (_: Throwable) {
+            // Ignore restricted location hash updates
         }
     }
 
@@ -1321,7 +1351,7 @@ actual object WebBrowserDomBridge {
         headlessHistoryEntries.add(Triple(clean, historyIndex, stateJson))
         headlessHistoryCursor = headlessHistoryEntries.lastIndex
         if (!isBrowserEnvironment) return
-        runCatching {
+        try {
             val win: dynamic = js("window")
             val stateObj: dynamic = js("({})")
             stateObj.genericUiRoute = clean
@@ -1329,6 +1359,8 @@ actual object WebBrowserDomBridge {
             stateObj.genericUiStateJson = stateJson
             val urlHash = if (clean.isEmpty()) "#" else "#$clean"
             win.history.pushState(stateObj, title, urlHash)
+        } catch (_: Throwable) {
+            // Ignore sandboxed history errors
         }
     }
 
@@ -1342,7 +1374,7 @@ actual object WebBrowserDomBridge {
             headlessHistoryCursor = headlessHistoryEntries.lastIndex
         }
         if (!isBrowserEnvironment) return
-        runCatching {
+        try {
             val win: dynamic = js("window")
             val stateObj: dynamic = js("({})")
             stateObj.genericUiRoute = clean
@@ -1350,6 +1382,8 @@ actual object WebBrowserDomBridge {
             stateObj.genericUiStateJson = stateJson
             val urlHash = if (clean.isEmpty()) "#" else "#$clean"
             win.history.replaceState(stateObj, title, urlHash)
+        } catch (_: Throwable) {
+            // Ignore sandboxed history errors
         }
     }
 
@@ -1364,11 +1398,13 @@ actual object WebBrowserDomBridge {
             }
             return true
         }
-        return runCatching {
+        return try {
             val win: dynamic = js("window")
             win.history.back()
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun historyForward(): Boolean {
@@ -1382,11 +1418,13 @@ actual object WebBrowserDomBridge {
             }
             return true
         }
-        return runCatching {
+        return try {
             val win: dynamic = js("window")
             win.history.forward()
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun getCurrentHistoryState(): Pair<Int?, String?> {
@@ -1394,22 +1432,25 @@ actual object WebBrowserDomBridge {
             val entry = headlessHistoryEntries.getOrNull(headlessHistoryCursor) ?: return null to null
             return entry.second to entry.third
         }
-        return runCatching {
+        return try {
             val st: dynamic = js("window.history && window.history.state")
             if (st == null || st == undefined) {
                 val entry = headlessHistoryEntries.getOrNull(headlessHistoryCursor)
-                return@runCatching (entry?.second) to (entry?.third)
+                (entry?.second) to (entry?.third)
+            } else {
+                val idx = (st.genericUiIndex as? Number)?.toInt()
+                val json = st.genericUiStateJson as? String
+                idx to json
             }
-            val idx = (st.genericUiIndex as? Number)?.toInt()
-            val json = st.genericUiStateJson as? String
-            idx to json
-        }.getOrDefault(null to null)
+        } catch (_: Throwable) {
+            null to null
+        }
     }
 
     actual fun registerPopStateListener(onPopState: (routeHash: String, historyIndex: Int?, stateJson: String?) -> Unit) {
         headlessPopStateListeners.add(onPopState)
         if (!isBrowserEnvironment) return
-        runCatching {
+        try {
             val win: dynamic = js("window")
             win.addEventListener("popstate", { ev: dynamic ->
                 val st = ev.state
@@ -1430,14 +1471,18 @@ actual object WebBrowserDomBridge {
                     onPopState(route, idx, json)
                 }
             })
+        } catch (_: Throwable) {
+            // Ignore listener registration errors
         }
     }
 
-    private fun getJsPreloadedStore(): dynamic = runCatching {
+    private fun getJsPreloadedStore(): dynamic = try {
         js("(typeof window !== 'undefined' && window.__GENERICUI_PRELOADED_RESOURCES__) || (typeof globalThis !== 'undefined' && globalThis.__GENERICUI_PRELOADED_RESOURCES__) || null")
-    }.getOrNull()
+    } catch (_: Throwable) {
+        null
+    }
 
-    private fun ensureJsPreloadedStore(): dynamic = runCatching {
+    private fun ensureJsPreloadedStore(): dynamic = try {
         js(
             "(() => { " +
                 "const g = typeof window !== 'undefined' ? window : globalThis; " +
@@ -1445,7 +1490,9 @@ actual object WebBrowserDomBridge {
                 "return g.__GENERICUI_PRELOADED_RESOURCES__; " +
                 "})()"
         )
-    }.getOrNull()
+    } catch (_: Throwable) {
+        null
+    }
 
     private fun findJsPreloadedEntry(key: String): dynamic {
         val store: dynamic = getJsPreloadedStore() ?: return null
@@ -1517,8 +1564,8 @@ actual object WebBrowserDomBridge {
 
     actual fun registerPreloadedResource(key: String, mimeType: String, bytes: ByteArray, text: String?) {
         val (resolvedMime, dataUrl, resolvedText) = registerPreloadedResourceInMemory(key, mimeType, bytes, text)
-        runCatching {
-            val store: dynamic = ensureJsPreloadedStore() ?: return@runCatching
+        try {
+            val store: dynamic = ensureJsPreloadedStore() ?: return
             val uint8: dynamic = js("new Uint8Array(bytes.length)")
             for (i in bytes.indices) {
                 uint8[i] = bytes[i].toInt() and 0xFF
@@ -1540,57 +1587,71 @@ actual object WebBrowserDomBridge {
             for (candidate in expandPreloadedResourceLookupKeys(key)) {
                 store[candidate] = record
             }
+        } catch (_: Throwable) {
+            // Ignore JS store write errors
         }
     }
 
     actual fun clearPreloadedResources() {
         clearPreloadedResourcesInMemory()
-        runCatching {
+        try {
             js(
                 "(() => { " +
                     "const g = typeof window !== 'undefined' ? window : globalThis; " +
                     "g.__GENERICUI_PRELOADED_RESOURCES__ = {}; " +
                     "})()"
             )
+        } catch (_: Throwable) {
+            // Ignore JS store clear errors
         }
     }
 
     actual fun surfacePeerToDataUrl(peer: Any?, mimeType: String): String? {
         if (!isBrowserEnvironment || peer == null) return null
-        return runCatching {
+        return try {
             val rawPeer: dynamic = if (peer is WebDomElement) peer.browserPeer else peer
-            if (rawPeer == null) return@runCatching null
-            if (jsTypeOf(rawPeer.toDataURL) == "function") {
-                val url = rawPeer.toDataURL(mimeType) as? String
-                if (!url.isNullOrBlank() && url.startsWith("data:")) {
-                    return@runCatching url
+            var result: String? = null
+            if (rawPeer != null) {
+                if (jsTypeOf(rawPeer.toDataURL) == "function") {
+                    val url = rawPeer.toDataURL(mimeType) as? String
+                    if (!url.isNullOrBlank() && url.startsWith("data:")) {
+                        result = url
+                    }
+                }
+                if (result == null) {
+                    val natW = (rawPeer.naturalWidth as? Number)?.toInt() ?: 0
+                    val natH = (rawPeer.naturalHeight as? Number)?.toInt() ?: 0
+                    if (natW > 0 && natH > 0) {
+                        val doc: dynamic = js("document")
+                        val canvas: dynamic = doc.createElement("canvas")
+                        canvas.width = natW
+                        canvas.height = natH
+                        val ctx: dynamic = canvas.getContext("2d")
+                        if (ctx != null) {
+                            ctx.drawImage(rawPeer, 0, 0, natW, natH)
+                            val url = canvas.toDataURL(mimeType) as? String
+                            if (!url.isNullOrBlank() && url.startsWith("data:")) {
+                                result = url
+                            }
+                        }
+                    }
                 }
             }
-            val natW = (rawPeer.naturalWidth as? Number)?.toInt() ?: 0
-            val natH = (rawPeer.naturalHeight as? Number)?.toInt() ?: 0
-            if (natW > 0 && natH > 0) {
-                val doc: dynamic = js("document")
-                val canvas: dynamic = doc.createElement("canvas")
-                canvas.width = natW
-                canvas.height = natH
-                val ctx: dynamic = canvas.getContext("2d") ?: return@runCatching null
-                ctx.drawImage(rawPeer, 0, 0, natW, natH)
-                val url = canvas.toDataURL(mimeType) as? String
-                if (!url.isNullOrBlank() && url.startsWith("data:")) {
-                    return@runCatching url
-                }
-            }
+            result
+        } catch (_: Throwable) {
             null
-        }.getOrNull()
+        }
     }
 
     private fun findJsPreloadedEntryByBytes(encodedBytes: ByteArray): dynamic {
         if (encodedBytes.isEmpty()) return null
         val store: dynamic = getJsPreloadedStore() ?: return null
-        val keys: Array<String> = runCatching {
+        val keys: Array<String> = try {
             val obj: dynamic = js("Object")
             obj.keys(store) as Array<String>
-        }.getOrNull() ?: return null
+        } catch (_: Throwable) {
+            return null
+        }
         val targetLen = encodedBytes.size
         val headCount = minOf(16, targetLen)
         val tailStart = (targetLen - 16).coerceAtLeast(0)
@@ -1630,7 +1691,7 @@ actual object WebBrowserDomBridge {
         preserveAspectRatio: Boolean
     ): ImageBuffer? {
         if (!isBrowserEnvironment) return null
-        return runCatching {
+        return try {
             var record: dynamic = if (!uriOrKey.isNullOrBlank()) {
                 findJsPreloadedEntry(uriOrKey)
             } else {
@@ -1639,7 +1700,7 @@ actual object WebBrowserDomBridge {
             if (record == null && encodedBytes != null && encodedBytes.isNotEmpty()) {
                 record = findJsPreloadedEntryByBytes(encodedBytes)
             }
-            if (record == null) return@runCatching null
+            if (record == null) return null
 
             var img: dynamic = record.imageElement
             if ((img == null || (img.complete as? Boolean) != true || (((img.naturalWidth as? Number)?.toInt() ?: 0) <= 0)) &&
@@ -1652,10 +1713,10 @@ actual object WebBrowserDomBridge {
                 record.imageElement = createdImg
                 img = createdImg
             }
-            if (img == null || (img.complete as? Boolean) != true) return@runCatching null
+            if (img == null || (img.complete as? Boolean) != true) return null
             val natW = (img.naturalWidth as? Number)?.toInt() ?: 0
             val natH = (img.naturalHeight as? Number)?.toInt() ?: 0
-            if (natW <= 0 || natH <= 0) return@runCatching null
+            if (natW <= 0 || natH <= 0) return null
 
             val (outW, outH) = resolvePreloadedImageCanvasDimensions(
                 naturalWidth = natW,
@@ -1668,7 +1729,7 @@ actual object WebBrowserDomBridge {
             val canvas: dynamic = doc.createElement("canvas")
             canvas.width = outW
             canvas.height = outH
-            val ctx: dynamic = canvas.getContext("2d") ?: return@runCatching null
+            val ctx: dynamic = canvas.getContext("2d") ?: return null
             ctx.drawImage(img, 0, 0, outW, outH)
 
             createLazyBrowserCanvasImageBuffer(
@@ -1676,9 +1737,11 @@ actual object WebBrowserDomBridge {
                 height = outH,
                 canvasPeer = canvas as Any,
                 toDataUrlFn = { mimeType ->
-                    runCatching {
+                    try {
                         (canvas.toDataURL(mimeType) as? String)?.takeIf { it.startsWith("data:") }
-                    }.getOrNull()
+                    } catch (_: Throwable) {
+                        null
+                    }
                 },
                 readRgbaPixelsFn = {
                     val imgData: dynamic = ctx.getImageData(0, 0, outW, outH)
@@ -1687,13 +1750,15 @@ actual object WebBrowserDomBridge {
                     ByteArray(total) { idx -> ((data[idx] as Number).toInt() and 0xFF).toByte() }
                 }
             )
-        }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     actual fun requestElementFullscreen(element: WebDomElement?): Boolean {
         activeFullscreenElement = element
         if (!isBrowserEnvironment) return true
-        return runCatching {
+        return try {
             val doc: dynamic = js("document")
             val target: dynamic = element?.browserPeer ?: doc.documentElement
             if (target != null && js("typeof target.requestFullscreen === 'function'") as Boolean) {
@@ -1702,25 +1767,29 @@ actual object WebBrowserDomBridge {
             } else {
                 false
             }
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun exitFullscreen(): Boolean {
         activeFullscreenElement = null
         if (!isBrowserEnvironment) return true
-        return runCatching {
+        return try {
             val doc: dynamic = js("document")
             if (doc.fullscreenElement != null && js("typeof doc.exitFullscreen === 'function'") as Boolean) {
                 doc.exitFullscreen()
             }
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun registerFullscreenChange(onFullscreenChanged: (Boolean) -> Unit) {
         headlessFullscreenListeners.add(onFullscreenChanged)
         if (!isBrowserEnvironment) return
-        runCatching {
+        try {
             val doc: dynamic = js("document")
             if (doc != null && js("typeof doc.addEventListener === 'function'") as Boolean) {
                 val notify = {
@@ -1734,6 +1803,8 @@ actual object WebBrowserDomBridge {
                 doc.addEventListener("fullscreenchange", { notify() })
                 doc.addEventListener("webkitfullscreenchange", { notify() })
             }
+        } catch (_: Throwable) {
+            // Ignore fullscreen event listener errors
         }
     }
 
@@ -1745,7 +1816,7 @@ actual object WebBrowserDomBridge {
     ): Boolean {
         if (!isBrowserEnvironment) return false
         val peer: dynamic = imgElement.browserPeer ?: return false
-        return runCatching {
+        return try {
             peer.style.display = "none"
             peer.style.position = "fixed"
             peer.style.width = "0px"
@@ -1780,13 +1851,15 @@ actual object WebBrowserDomBridge {
                 finishLoad()
             }
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun attachMediaElementListeners(element: WebDomElement) {
         if (!isBrowserEnvironment) return
         val peer: dynamic = element.browserPeer ?: return
-        runCatching {
+        try {
             if ((peer.__genericUiMediaAttached as? Boolean) == true) return
             peer.__genericUiMediaAttached = true
             peer.addEventListener("play", { _: dynamic ->
@@ -1871,12 +1944,14 @@ actual object WebBrowserDomBridge {
                     ?: if (errCode != null) "MediaError code $errCode" else "Media playback error"
                 element.dispatchFromBrowser("error", errMsg)
             })
+        } catch (_: Throwable) {
+            // Ignore media listener registration errors
         }
     }
 
     actual fun mediaCanPlayType(element: WebDomElement, mimeType: String): Boolean {
         if (!isBrowserEnvironment) return false
-        return runCatching {
+        return try {
             val tag = if (element.tagName.equals("audio", ignoreCase = true)) "audio" else "video"
             val peer: dynamic = element.browserPeer
                 ?: js("typeof document !== 'undefined' ? document.createElement(tag) : null")
@@ -1886,7 +1961,9 @@ actual object WebBrowserDomBridge {
             } else {
                 false
             }
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun mediaLoad(element: WebDomElement, seekOffsetSeconds: Double): Boolean {
@@ -1897,7 +1974,7 @@ actual object WebBrowserDomBridge {
         }
         if (!isBrowserEnvironment) return false
         val peer: dynamic = element.browserPeer ?: return false
-        return runCatching {
+        return try {
             val peerPreload = ((peer.getAttribute?.invoke("preload") as? String) ?: (peer.preload as? String)).orEmpty().trim().lowercase()
             if (peerPreload != "none") {
                 peer.preload = "auto"
@@ -1912,12 +1989,14 @@ actual object WebBrowserDomBridge {
                 rawSrc.contains("/v1/transcode/", ignoreCase = true) ||
                 Regex("(?:\\?|&)(?:start|start_seconds|tv|ta|tc)=", RegexOption.IGNORE_CASE).containsMatchIn(rawSrc)
             val applySeek = {
-                runCatching {
+                try {
                     if (seekOffsetSeconds > 0.0) {
                         peer.currentTime = seekOffsetSeconds
                     } else if (isVideo && !isTranscodeSrc && (peer.paused as? Boolean) != false && peerPreload != "none") {
                         peer.currentTime = 0.001
                     }
+                } catch (_: Throwable) {
+                    // Ignore seek before metadata ready
                 }
             }
             val readyState = (peer.readyState as? Number)?.toInt() ?: 0
@@ -1936,13 +2015,15 @@ actual object WebBrowserDomBridge {
                 peer.addEventListener("loadedmetadata", listener)
             }
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun mediaPlay(element: WebDomElement, onRejected: ((String) -> Unit)?): Boolean {
         if (!isBrowserEnvironment) return false
         val peer: dynamic = element.browserPeer ?: return false
-        return runCatching {
+        return try {
             if (js("typeof peer.play === 'function'") as Boolean) {
                 val promise: dynamic = peer.play()
                 if (promise != null && js("typeof promise.catch === 'function'") as Boolean) {
@@ -1962,20 +2043,24 @@ actual object WebBrowserDomBridge {
             } else {
                 false
             }
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun mediaPause(element: WebDomElement): Boolean {
         if (!isBrowserEnvironment) return false
         val peer: dynamic = element.browserPeer ?: return false
-        return runCatching {
+        return try {
             if (js("typeof peer.pause === 'function'") as Boolean) {
                 peer.pause()
                 true
             } else {
                 false
             }
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun mediaSeekTo(element: WebDomElement, seconds: Double): Boolean {
@@ -1983,7 +2068,7 @@ actual object WebBrowserDomBridge {
         element.setAttribute("data-last-seek-sec", clamped.toString())
         if (!isBrowserEnvironment) return false
         val peer: dynamic = element.browserPeer ?: return false
-        return runCatching {
+        return try {
             val readyState = (peer.readyState as? Number)?.toInt() ?: 0
             if (readyState >= 1) {
                 peer.currentTime = clamped
@@ -1994,40 +2079,52 @@ actual object WebBrowserDomBridge {
                     if (!applied) {
                         applied = true
                         peer.removeEventListener("loadedmetadata", listener)
-                        runCatching { peer.currentTime = clamped }
+                        try {
+                            peer.currentTime = clamped
+                        } catch (_: Throwable) {
+                            // Ignore deferred seek error
+                        }
                     }
                 }
                 peer.addEventListener("loadedmetadata", listener)
             }
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun mediaSetVolume(element: WebDomElement, volume: Float): Boolean {
         if (!isBrowserEnvironment) return false
         val peer: dynamic = element.browserPeer ?: return false
-        return runCatching {
+        return try {
             peer.volume = volume.coerceIn(0f, 1f).toDouble()
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun mediaSetMuted(element: WebDomElement, muted: Boolean): Boolean {
         if (!isBrowserEnvironment) return false
         val peer: dynamic = element.browserPeer ?: return false
-        return runCatching {
+        return try {
             peer.muted = muted
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun mediaSetPlaybackRate(element: WebDomElement, rate: Float): Boolean {
         if (!isBrowserEnvironment) return false
         val peer: dynamic = element.browserPeer ?: return false
-        return runCatching {
+        return try {
             peer.playbackRate = rate.coerceIn(0.25f, 4f).toDouble()
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun installModalFocusTrap(modalElement: WebDomElement) {
@@ -2556,7 +2653,7 @@ actual object WebBrowserDomBridge {
         lastWebSplashStatus = trimmed
         lastWebSplashStatusType = type
         if (!isBrowserEnvironment) return
-        runCatching {
+        try {
             val typeSuffix = type.cssSuffix
             js(
                 """
@@ -2572,6 +2669,8 @@ actual object WebBrowserDomBridge {
                 })(trimmed, typeSuffix)
                 """
             )
+        } catch (_: Throwable) {
+            // Ignore splash notification errors
         }
     }
 
@@ -2580,7 +2679,7 @@ actual object WebBrowserDomBridge {
         lastWebSplashProgress = clamped
         lastWebSplashProgressType = type
         if (!isBrowserEnvironment) return
-        runCatching {
+        try {
             val typeSuffix = type.cssSuffix
             js(
                 """
@@ -2592,6 +2691,8 @@ actual object WebBrowserDomBridge {
                 })(clamped, typeSuffix)
                 """
             )
+        } catch (_: Throwable) {
+            // Ignore splash progress errors
         }
     }
 
@@ -2605,7 +2706,7 @@ actual object WebBrowserDomBridge {
         lastWebSplashErrorStack = stackTrace
         lastWebSplashErrorTitle = resolvedTitle
         if (!isBrowserEnvironment) return
-        runCatching {
+        try {
             val resolvedStack = stackTrace ?: ""
             js(
                 """
@@ -2624,6 +2725,8 @@ actual object WebBrowserDomBridge {
                 })(message, resolvedStack, resolvedTitle)
                 """
             )
+        } catch (_: Throwable) {
+            // Ignore splash error overlay failures
         }
     }
 
@@ -2633,7 +2736,7 @@ actual object WebBrowserDomBridge {
         lastWebSplashProgress = 100
         isWebSplashFinished = true
         if (!isBrowserEnvironment) return
-        runCatching {
+        try {
             val dur = fadeDurationMs.coerceAtLeast(0)
             js(
                 """
@@ -2645,12 +2748,14 @@ actual object WebBrowserDomBridge {
                 })(dur)
                 """
             )
+        } catch (_: Throwable) {
+            // Ignore splash finish errors
         }
     }
 
     actual fun triggerBrowserFileDownload(fileName: String, mimeType: String, bytes: ByteArray): Boolean {
         if (!isBrowserEnvironment) return true
-        return runCatching {
+        return try {
             val len = bytes.size
             val u8: dynamic = js("new Uint8Array(len)")
             for (i in 0 until len) {
@@ -2681,14 +2786,18 @@ actual object WebBrowserDomBridge {
                 """
             )
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun isDocumentHidden(): Boolean {
         if (!isBrowserEnvironment) return false
-        return runCatching {
+        return try {
             js("typeof document !== 'undefined' && document.hidden === true") as Boolean
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     actual fun observeDocumentVisibility(listener: (hidden: Boolean) -> Unit): () -> Unit {
@@ -2697,12 +2806,16 @@ actual object WebBrowserDomBridge {
             listener(isDocumentHidden())
         }
         val jsHandler: dynamic = handler
-        runCatching {
+        try {
             js("if (typeof document !== 'undefined' && document.addEventListener) { document.addEventListener('visibilitychange', jsHandler); }")
+        } catch (_: Throwable) {
+            // Ignore listener registration errors
         }
         return {
-            runCatching {
+            try {
                 js("if (typeof document !== 'undefined' && document.removeEventListener) { document.removeEventListener('visibilitychange', jsHandler); }")
+            } catch (_: Throwable) {
+                // Ignore listener cleanup errors
             }
         }
     }

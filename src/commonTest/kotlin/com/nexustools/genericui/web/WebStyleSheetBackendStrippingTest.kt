@@ -10,33 +10,33 @@ import com.nexustools.genericui.style.css.PrecompiledStyleSheet
 import com.nexustools.genericui.style.css.StyleSheetRegistry
 import com.nexustools.genericui.style.sass.SassCompiler
 import com.nexustools.genericui.style.theme.ThemeStyleSheetRegistry
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import com.nexustools.knode.jest.dsl.JestSuite
+import com.nexustools.knode.jest.dsl.JestSuiteNode
+import com.nexustools.knode.jest.dsl.jestSuite
 
-class WebStyleSheetBackendStrippingTest {
+@JestSuite
+val webStyleSheetBackendStrippingSuite: JestSuiteNode = jestSuite("WebStyleSheetBackendStrippingTest") {
+    beforeEach {
 
-    @BeforeTest
-    fun setUp() {
         WebStyleSheetManager.clear()
         WebBrowserDomBridge.clearPreloadedResources()
         StyleSheetRegistry.clear()
         ThemeStyleSheetRegistry.clear()
+
     }
 
-    @AfterTest
-    fun tearDown() {
+    afterEach {
+
         WebStyleSheetManager.clear()
         WebBrowserDomBridge.clearPreloadedResources()
         StyleSheetRegistry.clear()
         ThemeStyleSheetRegistry.clear()
+
     }
 
-    @Test
-    fun testSerializeCssStyleSheetToCssDropsNonWebRulesAndUnwrapsWebRules() {
+
+    it("testSerializeCssStyleSheetToCssDropsNonWebRulesAndUnwrapsWebRules") {
+
         val rules = listOf(
             CssRule(
                 selector = "genericui:app .common-card",
@@ -112,26 +112,26 @@ class WebStyleSheetBackendStrippingTest {
             )
             // Verify both rule-based CssStyleSheet and parsed keyframe-variant CssStyleSheet
             val ruleCss = WebStyleSheetManager.serializeCssStyleSheetToCss(base)
-            assertFalse(BackendStyleMask.containsGenericUiBackendDirective(ruleCss))
-            assertTrue(ruleCss.contains("genericui\\:app .common-card"))
-            assertTrue(ruleCss.contains("padding: 12px"))
-            assertTrue(ruleCss.contains(".web-only"))
-            assertTrue(ruleCss.contains("backdrop-filter: blur(10px)"))
-            assertTrue(ruleCss.contains(".browser-only"))
-            assertTrue(ruleCss.contains("cursor: pointer"))
-            assertFalse(ruleCss.contains(".mac-only"))
-            assertFalse(ruleCss.contains(".system-only"))
-            assertFalse(ruleCss.contains(".desktop-only"))
-            assertFalse(ruleCss.contains(".mobile-only"))
-            assertFalse(ruleCss.contains(".not-web-only"))
-            assertFalse(ruleCss.contains("#111111"))
-            assertFalse(ruleCss.contains("#222222"))
-            assertFalse(ruleCss.contains("#333333"))
-            assertFalse(ruleCss.contains("#444444"))
-            assertFalse(ruleCss.contains("#555555"))
+            expect(BackendStyleMask.containsGenericUiBackendDirective(ruleCss)).toBe(false)
+            expect(ruleCss.contains("genericui\\:app .common-card")).toBe(true)
+            expect(ruleCss.contains("padding: 12px")).toBe(true)
+            expect(ruleCss.contains(".web-only")).toBe(true)
+            expect(ruleCss.contains("backdrop-filter: blur(10px)")).toBe(true)
+            expect(ruleCss.contains(".browser-only")).toBe(true)
+            expect(ruleCss.contains("cursor: pointer")).toBe(true)
+            expect(ruleCss.contains(".mac-only")).toBe(false)
+            expect(ruleCss.contains(".system-only")).toBe(false)
+            expect(ruleCss.contains(".desktop-only")).toBe(false)
+            expect(ruleCss.contains(".mobile-only")).toBe(false)
+            expect(ruleCss.contains(".not-web-only")).toBe(false)
+            expect(ruleCss.contains("#111111")).toBe(false)
+            expect(ruleCss.contains("#222222")).toBe(false)
+            expect(ruleCss.contains("#333333")).toBe(false)
+            expect(ruleCss.contains("#444444")).toBe(false)
+            expect(ruleCss.contains("#555555")).toBe(false)
             kfSheet
         }
-        assertNotNull(precompiledStyleSheet)
+        expect(precompiledStyleSheet).toBeNotNull(); if (precompiledStyleSheet == null) throw AssertionError("Expected precompiledStyleSheet to be non-null")
 
         val parsedRuleSheetWithoutSource = CssStyleSheet(
             rules = parsedWithKeyframes.rules + rules,
@@ -140,15 +140,15 @@ class WebStyleSheetBackendStrippingTest {
             sourceCssText = ""
         )
         val parsedRuleCss = WebStyleSheetManager.serializeCssStyleSheetToCss(parsedRuleSheetWithoutSource)
-        assertFalse(BackendStyleMask.containsGenericUiBackendDirective(parsedRuleCss))
-        assertTrue(parsedRuleCss.contains(".common-card"))
-        assertTrue(parsedRuleCss.contains(".web-only"))
-        assertTrue(parsedRuleCss.contains(".browser-only"))
-        assertFalse(parsedRuleCss.contains(".mac-only"))
-        assertFalse(parsedRuleCss.contains(".system-only"))
-        assertFalse(parsedRuleCss.contains(".desktop-only"))
-        assertFalse(parsedRuleCss.contains(".mobile-only"))
-        assertFalse(parsedRuleCss.contains(".not-web-only"))
+        expect(BackendStyleMask.containsGenericUiBackendDirective(parsedRuleCss)).toBe(false)
+        expect(parsedRuleCss.contains(".common-card")).toBe(true)
+        expect(parsedRuleCss.contains(".web-only")).toBe(true)
+        expect(parsedRuleCss.contains(".browser-only")).toBe(true)
+        expect(parsedRuleCss.contains(".mac-only")).toBe(false)
+        expect(parsedRuleCss.contains(".system-only")).toBe(false)
+        expect(parsedRuleCss.contains(".desktop-only")).toBe(false)
+        expect(parsedRuleCss.contains(".mobile-only")).toBe(false)
+        expect(parsedRuleCss.contains(".not-web-only")).toBe(false)
 
         // Also verify sourceCssText containing @ backend directives is sanitized via SassCompiler.compileToWebCss
         val sourceSheet = CssStyleSheet(
@@ -176,40 +176,42 @@ class WebStyleSheetBackendStrippingTest {
             """.trimIndent()
         )
         val sanitizedSourceCss = WebStyleSheetManager.serializeCssStyleSheetToCss(sourceSheet)
-        assertFalse(BackendStyleMask.containsGenericUiBackendDirective(sanitizedSourceCss))
-        assertFalse(sanitizedSourceCss.contains("@macos"))
-        assertFalse(sanitizedSourceCss.contains("@system"))
-        assertFalse(sanitizedSourceCss.contains("@desktop"))
-        assertFalse(sanitizedSourceCss.contains("@mobile"))
-        assertFalse(sanitizedSourceCss.contains("@backend"))
-        assertFalse(sanitizedSourceCss.contains("@web"))
-        assertFalse(sanitizedSourceCss.contains("@browser"))
-        assertTrue(sanitizedSourceCss.contains(".shared-box"))
-        assertTrue(sanitizedSourceCss.contains("margin: 8px"))
-        assertTrue(sanitizedSourceCss.contains(".web-box"))
-        assertTrue(sanitizedSourceCss.contains("#00aa00"))
-        assertTrue(sanitizedSourceCss.contains(".browser-box"))
-        assertTrue(sanitizedSourceCss.contains("#00bb00"))
-        assertTrue(sanitizedSourceCss.contains("@keyframes webReveal"))
-        assertFalse(sanitizedSourceCss.contains(".mac-box"))
-        assertFalse(sanitizedSourceCss.contains(".sys-box"))
-        assertFalse(sanitizedSourceCss.contains(".desk-box"))
-        assertFalse(sanitizedSourceCss.contains(".mob-box"))
-        assertFalse(sanitizedSourceCss.contains(".nonweb-box"))
-        assertFalse(sanitizedSourceCss.contains("macSpin"))
+        expect(BackendStyleMask.containsGenericUiBackendDirective(sanitizedSourceCss)).toBe(false)
+        expect(sanitizedSourceCss.contains("@macos")).toBe(false)
+        expect(sanitizedSourceCss.contains("@system")).toBe(false)
+        expect(sanitizedSourceCss.contains("@desktop")).toBe(false)
+        expect(sanitizedSourceCss.contains("@mobile")).toBe(false)
+        expect(sanitizedSourceCss.contains("@backend")).toBe(false)
+        expect(sanitizedSourceCss.contains("@web")).toBe(false)
+        expect(sanitizedSourceCss.contains("@browser")).toBe(false)
+        expect(sanitizedSourceCss.contains(".shared-box")).toBe(true)
+        expect(sanitizedSourceCss.contains("margin: 8px")).toBe(true)
+        expect(sanitizedSourceCss.contains(".web-box")).toBe(true)
+        expect(sanitizedSourceCss.contains("#00aa00")).toBe(true)
+        expect(sanitizedSourceCss.contains(".browser-box")).toBe(true)
+        expect(sanitizedSourceCss.contains("#00bb00")).toBe(true)
+        expect(sanitizedSourceCss.contains("@keyframes webReveal")).toBe(true)
+        expect(sanitizedSourceCss.contains(".mac-box")).toBe(false)
+        expect(sanitizedSourceCss.contains(".sys-box")).toBe(false)
+        expect(sanitizedSourceCss.contains(".desk-box")).toBe(false)
+        expect(sanitizedSourceCss.contains(".mob-box")).toBe(false)
+        expect(sanitizedSourceCss.contains(".nonweb-box")).toBe(false)
+        expect(sanitizedSourceCss.contains("macSpin")).toBe(false)
 
         // Verify parsed keyframeVariants without sourceCssText drop non-web keyframes
         val parsedWithVariants = CssStyleSheet.parse(compiledWithBackendDirectives).apply {
             sourceCssText = ""
         }
         val keyframeOnlyCss = WebStyleSheetManager.serializeCssStyleSheetToCss(parsedWithVariants)
-        assertFalse(BackendStyleMask.containsGenericUiBackendDirective(keyframeOnlyCss))
-        assertTrue(keyframeOnlyCss.contains("@keyframes webOnlyFade"))
-        assertFalse(keyframeOnlyCss.contains("macOnlyPulse"))
+        expect(BackendStyleMask.containsGenericUiBackendDirective(keyframeOnlyCss)).toBe(false)
+        expect(keyframeOnlyCss.contains("@keyframes webOnlyFade")).toBe(true)
+        expect(keyframeOnlyCss.contains("macOnlyPulse")).toBe(false)
+
     }
 
-    @Test
-    fun testResolveCssHrefFromRawScssWithBackendDirectivesProducesWebOnlyDataUrl() {
+
+    it("testResolveCssHrefFromRawScssWithBackendDirectivesProducesWebOnlyDataUrl") {
+
         val rawScss = """
             ${'$'}brand-accent: #2563eb;
             .toolbar-shell {
@@ -260,40 +262,40 @@ class WebStyleSheetBackendStrippingTest {
         }
 
         val href = WebStyleSheetManager.resolveCssHref(precompiled)
-        assertTrue(href.startsWith("data:text/css;base64,"), "Expected CSS Data-URL, got $href")
+        expect(href.startsWith("data:text/css;base64,")).toBe(true)
         val decodedCss = DataUrlCodec.decodeUtf8Text(href)
-        assertNotNull(decodedCss)
-        assertFalse(BackendStyleMask.containsGenericUiBackendDirective(decodedCss))
-        assertFalse(decodedCss.contains("@macos"))
-        assertFalse(decodedCss.contains("@desktop"))
-        assertFalse(decodedCss.contains("@system"))
-        assertFalse(decodedCss.contains("@mobile"))
-        assertFalse(decodedCss.contains("@backend"))
-        assertFalse(decodedCss.contains("@web"))
-        assertFalse(decodedCss.contains("@browser"))
+        expect(decodedCss).toBeNotNull(); if (decodedCss == null) throw AssertionError("Expected decodedCss to be non-null")
+        expect(BackendStyleMask.containsGenericUiBackendDirective(decodedCss)).toBe(false)
+        expect(decodedCss.contains("@macos")).toBe(false)
+        expect(decodedCss.contains("@desktop")).toBe(false)
+        expect(decodedCss.contains("@system")).toBe(false)
+        expect(decodedCss.contains("@mobile")).toBe(false)
+        expect(decodedCss.contains("@backend")).toBe(false)
+        expect(decodedCss.contains("@web")).toBe(false)
+        expect(decodedCss.contains("@browser")).toBe(false)
 
-        assertTrue(decodedCss.contains("gap: 8px"))
-        assertTrue(decodedCss.contains("background-color: #2563eb"))
-        assertTrue(decodedCss.contains("transition: opacity 150ms ease"))
-        assertTrue(decodedCss.contains("user-select: none"))
-        assertTrue(decodedCss.contains("@keyframes webGlow"))
+        expect(decodedCss.contains("gap: 8px")).toBe(true)
+        expect(decodedCss.contains("background-color: #2563eb")).toBe(true)
+        expect(decodedCss.contains("transition: opacity 150ms ease")).toBe(true)
+        expect(decodedCss.contains("user-select: none")).toBe(true)
+        expect(decodedCss.contains("@keyframes webGlow")).toBe(true)
 
-        assertFalse(decodedCss.contains("#1c1c1e"))
-        assertFalse(decodedCss.contains("padding-top: 28px"))
-        assertFalse(decodedCss.contains("border-radius: 6px"))
-        assertFalse(decodedCss.contains("box-shadow: none"))
-        assertFalse(decodedCss.contains("padding-bottom: 16px"))
-        assertFalse(decodedCss.contains("border-width: 2px"))
-        assertFalse(decodedCss.contains("desktopSlide"))
+        expect(decodedCss.contains("#1c1c1e")).toBe(false)
+        expect(decodedCss.contains("padding-top: 28px")).toBe(false)
+        expect(decodedCss.contains("border-radius: 6px")).toBe(false)
+        expect(decodedCss.contains("box-shadow: none")).toBe(false)
+        expect(decodedCss.contains("padding-bottom: 16px")).toBe(false)
+        expect(decodedCss.contains("border-width: 2px")).toBe(false)
+        expect(decodedCss.contains("desktopSlide")).toBe(false)
 
         // Also verify resolveIsolatedStyleSheetHref and resolveCssHref(ResourceID)
         val isolatedHref = WebStyleSheetManager.resolveIsolatedStyleSheetHref(precompiled)
-        assertTrue(isolatedHref.startsWith("data:text/css;base64,"))
+        expect(isolatedHref.startsWith("data:text/css;base64,")).toBe(true)
         val isolatedCss = DataUrlCodec.decodeUtf8Text(isolatedHref)
-        assertNotNull(isolatedCss)
-        assertFalse(BackendStyleMask.containsGenericUiBackendDirective(isolatedCss))
-        assertTrue(isolatedCss.contains("background-color: #2563eb"))
-        assertFalse(isolatedCss.contains("#1c1c1e"))
+        expect(isolatedCss).toBeNotNull(); if (isolatedCss == null) throw AssertionError("Expected isolatedCss to be non-null")
+        expect(BackendStyleMask.containsGenericUiBackendDirective(isolatedCss)).toBe(false)
+        expect(isolatedCss.contains("background-color: #2563eb")).toBe(true)
+        expect(isolatedCss.contains("#1c1c1e")).toBe(false)
 
         val resId = ResourceID(
             id = ResourceType.STYLE.buildNumericId(9101),
@@ -303,11 +305,12 @@ class WebStyleSheetBackendStrippingTest {
         )
         StyleSheetRegistry.register("backend_stripped_theme", "styles/backend_stripped_theme.scss", resId, precompiled)
         val resHref = WebStyleSheetManager.resolveCssHref(resId)
-        assertTrue(resHref.startsWith("data:text/css;base64,"))
+        expect(resHref.startsWith("data:text/css;base64,")).toBe(true)
         val resCss = DataUrlCodec.decodeUtf8Text(resHref)
-        assertNotNull(resCss)
-        assertFalse(BackendStyleMask.containsGenericUiBackendDirective(resCss))
-        assertTrue(resCss.contains("background-color: #2563eb"))
-        assertFalse(resCss.contains("#1c1c1e"))
+        expect(resCss).toBeNotNull(); if (resCss == null) throw AssertionError("Expected resCss to be non-null")
+        expect(BackendStyleMask.containsGenericUiBackendDirective(resCss)).toBe(false)
+        expect(resCss.contains("background-color: #2563eb")).toBe(true)
+        expect(resCss.contains("#1c1c1e")).toBe(false)
+
     }
 }

@@ -2,29 +2,29 @@ import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
+    id("com.nexustools.knode.jest")
 }
 
 kotlin {
     js {
         browser()
-        nodejs()
     }
 
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         browser()
-        nodejs()
     }
 
     sourceSets {
         commonMain.dependencies {
             api(project(":common"))
+            api("com.nexustools.knode:web:0.1.0-SNAPSHOT")
         }
         jsMain.dependencies {
             implementation(libs.wrappers.browser)
         }
         commonTest.dependencies {
-            implementation(libs.kotlin.test)
+            implementation("com.nexustools.knode.jest:core:0.1.0-SNAPSHOT")
         }
     }
 }

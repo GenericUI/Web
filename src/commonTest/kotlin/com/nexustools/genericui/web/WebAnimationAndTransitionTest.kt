@@ -9,36 +9,37 @@ import com.nexustools.genericui.core.NativeFactory
 import com.nexustools.genericui.style.transition.CssTimingFunction
 import com.nexustools.genericui.style.transition.CssTransitionSpec
 import kotlin.math.abs
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import com.nexustools.knode.jest.dsl.JestSuite
+import com.nexustools.knode.jest.dsl.JestSuiteNode
+import com.nexustools.knode.jest.dsl.jestSuite
 
-class WebAnimationAndTransitionTest {
+@JestSuite
+val webAnimationAndTransitionSuite: JestSuiteNode = jestSuite("WebAnimationAndTransitionTest") {
+    var savedActiveFactory: NativeFactory? = null
 
-    private var savedActiveFactory: NativeFactory? = null
+    beforeEach {
 
-    @BeforeTest
-    fun setUp() {
         savedActiveFactory = GenericUI.activeFactory
         Animator.cancelAllAnimations()
+
     }
 
-    @AfterTest
-    fun tearDown() {
+    afterEach {
+
         Animator.cancelAllAnimations()
         GenericUI.activeFactory = savedActiveFactory
+
     }
 
-    @Test
-    fun webNativeFactoryProvidesWebAnimationNativeImplWithRefreshRateEstimationAndRafLifecycle() {
+
+    it("webNativeFactoryProvidesWebAnimationNativeImplWithRefreshRateEstimationAndRafLifecycle") {
+
         val factory = WebNativeFactory()
-        val scheduler = factory.createAnimationScheduler()
-        assertTrue(scheduler is WebAnimationNativeImpl)
-        assertEquals(60.0, scheduler.getRefreshRateHz())
-        assertFalse(scheduler.isRafScheduled)
+        val rawScheduler = factory.createAnimationScheduler()
+        expect(rawScheduler is WebAnimationNativeImpl).toBe(true)
+        val scheduler = rawScheduler as WebAnimationNativeImpl
+        expect(scheduler.getRefreshRateHz()).toEqual(60.0)
+        expect(scheduler.isRafScheduled).toBe(false)
 
         val updates = mutableListOf<Float>()
         var done = false
@@ -47,43 +48,46 @@ class WebAnimationAndTransitionTest {
             onUpdate = { p -> updates.add(p) },
             onComplete = { cancelled -> done = !cancelled }
         )
-        assertTrue(handle.isRunning)
+        expect(handle.isRunning).toBe(true)
 
         // Simulate 120Hz VBlank timestamps (~8.333ms deltas)
         scheduler.dispatchNativeVBlankTimestampMsForTest(1000.0)
         scheduler.dispatchNativeVBlankTimestampMsForTest(1008.333)
         scheduler.dispatchNativeVBlankTimestampMsForTest(1016.667)
-        assertEquals(120.0, scheduler.getRefreshRateHz())
+        expect(scheduler.getRefreshRateHz()).toEqual(120.0)
 
         scheduler.dispatchNativeVBlankTimestampMsForTest(1060.0)
-        assertTrue(updates.isNotEmpty())
-        assertTrue(updates.last() in 0.65f..0.85f, "Expected ~0.77f progress, got ${updates.last()}")
-        assertFalse(done)
+        expect(updates.isNotEmpty()).toBe(true)
+        expect(updates.last() in 0.65f..0.85f).toBe(true)
+        expect(done).toBe(false)
 
         scheduler.dispatchNativeVBlankTimestampMsForTest(1110.0)
-        assertTrue(done)
-        assertFalse(handle.isRunning)
-        assertFalse(scheduler.isRafScheduled)
+        expect(done).toBe(true)
+        expect(handle.isRunning).toBe(false)
+        expect(scheduler.isRafScheduled).toBe(false)
 
         scheduler.dispose()
+
     }
 
-    @Test
-    fun webBaseNativeImplReturnsFalseInHeadlessEnvSoCssTransitionControllerDrivesSoftwareVBlank() {
+
+    it("webBaseNativeImplReturnsFalseInHeadlessEnvSoCssTransitionControllerDrivesSoftwareVBlank") {
+
         val factory = WebNativeFactory()
         GenericUI.initialize(factory)
 
         val rawImpl = WebContainerImpl()
-        assertFalse(
-            rawImpl.runNativeTransition(
+        expect(rawImpl.runNativeTransition(
                 property = "opacity",
                 fromValue = "1.0",
                 toValue = "0.0",
-                spec = CssTransitionSpec("opacity", 200f, CssTimingFunction.LINEAR),
+                spec = CssTransitionSpec(
+                    com.nexustools.genericui.style.css.CssTransitionProperty.Property(com.nexustools.genericui.style.css.CssProperty.OPACITY),
+                    com.nexustools.genericui.style.css.CssLength.ms(200f),
+                    CssTimingFunction.LINEAR
+                ),
                 onComplete = {}
-            ),
-            "Headless WebBaseNativeImpl without browser DOM peer must return false"
-        )
+            )).toBe(false)
         rawImpl.dispose()
 
         val window = Window(title = "Web Transition Fallback Test")
@@ -92,25 +96,27 @@ class WebAnimationAndTransitionTest {
         window.show(factory)
 
         comp.transitionController.updateTransitionCss("opacity 200ms linear")
-        comp.opacity = 1f
-        comp.opacity = 0f
+        comp.style.opacity = 1f
+        comp.style.opacity = 0f
 
-        assertTrue(comp.transitionController.hasActiveSoftwareTransition("opacity"))
+        expect(comp.transitionController.hasActiveSoftwareTransition("opacity")).toBe(true)
 
         Animator.advanceTimeBy(100.0)
         val mid = comp.transitionController.currentFrameState.opacity
-        assertTrue(abs(mid - 0.5f) < 0.05f, "Expected ~0.5f mid-transition opacity, got $mid")
+        expect(abs(mid - 0.5f) < 0.05f).toBe(true)
 
         Animator.flushAll()
-        assertFalse(comp.transitionController.hasActiveSoftwareTransition("opacity"))
-        assertEquals(0f, comp.transitionController.currentFrameState.opacity)
+        expect(comp.transitionController.hasActiveSoftwareTransition("opacity")).toBe(false)
+        expect(comp.transitionController.currentFrameState.opacity).toEqual(0f)
 
         window.close()
         window.dispose()
+
     }
 
-    @Test
-    fun webBrowserDomBridgeTimestampedRafAndCancelInHeadlessNode() {
+
+    it("webBrowserDomBridgeTimestampedRafAndCancelInHeadlessNode") {
+
         val handle = WebBrowserDomBridge.requestAnimationFrameTimestamped { _ -> }
         if (handle > 0) {
             WebBrowserDomBridge.cancelAnimationFrame(handle)
@@ -119,8 +125,7 @@ class WebAnimationAndTransitionTest {
         if (legacyHandle > 0) {
             WebBrowserDomBridge.cancelAnimationFrame(legacyHandle)
         }
-        assertFalse(
-            WebBrowserDomBridge.animateElementProperty(
+        expect(WebBrowserDomBridge.animateElementProperty(
                 element = WebDomElement("div"),
                 property = "opacity",
                 fromValue = "1",
@@ -129,7 +134,7 @@ class WebAnimationAndTransitionTest {
                 delayMs = 0,
                 timingCss = "linear",
                 onComplete = {}
-            )
-        )
+            )).toBe(false)
+
     }
 }

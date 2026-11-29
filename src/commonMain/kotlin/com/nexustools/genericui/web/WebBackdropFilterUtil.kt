@@ -2,6 +2,7 @@ package com.nexustools.genericui.web
 
 import com.nexustools.genericui.style.css.CssFilter
 import com.nexustools.genericui.style.css.StyledVisualSpec
+import com.nexustools.genericui.web.style.WebCssValueSerializer
 
 /**
  * Shared DOM helper applying CSS `backdrop-filter`, `-webkit-backdrop-filter`, and hardware
@@ -28,7 +29,7 @@ internal object WebBackdropFilterUtil {
             attrBlurPx ?: visuals.backdropBlurPx,
             attrFilter ?: visuals.backdropFilter
         )
-        val backdropCss = effectiveFilter?.toCssString()
+        val backdropCss = effectiveFilter?.let(WebCssValueSerializer::serializeFilter)
 
         if (backdropCss != null) {
             element.setStyle("backdrop-filter", backdropCss)

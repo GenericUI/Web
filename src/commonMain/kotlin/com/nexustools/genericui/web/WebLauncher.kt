@@ -76,9 +76,12 @@ object WebLauncher {
         val bundle = FragmentBundle()
         for ((key, value) in params) {
             if (key == "args" && value.isNotBlank()) {
-                runCatching { FragmentBundle.fromBase64Url(value) }
-                    .getOrNull()
-                    ?.let { decoded -> bundle.putAll(decoded) }
+                val decoded = try {
+                    FragmentBundle.fromBase64Url(value)
+                } catch (_: Throwable) {
+                    null
+                }
+                decoded?.let { bundle.putAll(it) }
             }
         }
         for ((key, value) in params) {

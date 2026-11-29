@@ -8,19 +8,8 @@ import com.nexustools.genericui.image.ImageLoader
 import com.nexustools.genericui.image.PixelFormat
 import com.nexustools.genericui.image.cache.ImageCacheManager
 import com.nexustools.genericui.image.codec.LibPngCodec
-import com.nexustools.genericui.io.ByteBuffer
-import com.nexustools.genericui.io.FileSystem
-import com.nexustools.genericui.io.FileSystemAvailability
-import com.nexustools.genericui.io.ReadableByteBuffer
-import com.nexustools.genericui.nativeimpl.io.DatabaseReadableNativeImpl
-import com.nexustools.genericui.nativeimpl.io.DatabaseWritableNativeImpl
-import com.nexustools.genericui.net.Network
-import com.nexustools.genericui.net.http.HttpClient
-import com.nexustools.genericui.net.http.HttpMethod
-import com.nexustools.genericui.net.http.HttpResponse
-import com.nexustools.genericui.net.socketio.SocketIoClient
-import com.nexustools.genericui.resources.ResourceType
 import com.nexustools.genericui.resources.ResourceID
+import com.nexustools.genericui.resources.ResourceType
 import com.nexustools.genericui.style.color.RgbaColor
 import com.nexustools.genericui.util.CacheDirectory
 import com.nexustools.genericui.util.ConfigDirectory
@@ -32,126 +21,96 @@ import com.nexustools.genericui.util.db.DatabaseQuery
 import com.nexustools.genericui.util.db.DatabaseRecord
 import com.nexustools.genericui.util.db.DatabaseSortDirection
 import com.nexustools.genericui.util.db.DatabaseTableSchema
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertContentEquals
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import com.nexustools.knode.buffer.KNodeBuffer
+import com.nexustools.knode.buffer.KNodeBufferEncoding
+import com.nexustools.knode.io.KNodeReadable
+import com.nexustools.knode.io.KNodeWritable
+import com.nexustools.knode.jest.dsl.JestSuite
+import com.nexustools.knode.jest.dsl.JestSuiteNode
+import com.nexustools.knode.jest.dsl.jestSuite
+import com.nexustools.knode.loop.KNodeEventLoop
+import com.nexustools.knode.socketio.common.SioPacketType
+import com.nexustools.knode.socketio.common.SioParser
 
-class WebAsyncIoDatabaseAndNetTest {
+@JestSuite
+val webAsyncIoDatabaseAndNetSuite: JestSuiteNode = jestSuite("WebAsyncIoDatabaseAndNetTest") {
+    beforeEach {
 
-    @BeforeTest
-    fun setUp() {
         WebBrowserDomBridge.localStorageClear()
         WebBrowserDomBridge.idbUserDirResetAll()
         WebBrowserDomBridge.idbDatabaseResetAll()
-        WebBrowserDomBridge.isFileSystemAccessSupported = true
-        WebBrowserDomBridge.browserFetchHook = null
-        WebBrowserDomBridge.browserWebSocketFactoryHook = null
         GenericUI.applicationName = "WebAsyncStudioApp"
         GenericUI.activeFactory = WebNativeFactory()
+
     }
 
-    @AfterTest
-    fun tearDown() {
+    afterEach {
+
         WebBrowserDomBridge.localStorageClear()
         WebBrowserDomBridge.idbUserDirResetAll()
         WebBrowserDomBridge.idbDatabaseResetAll()
-        WebBrowserDomBridge.isFileSystemAccessSupported = true
-        WebBrowserDomBridge.browserFetchHook = null
-        WebBrowserDomBridge.browserWebSocketFactoryHook = null
+
     }
 
-    private fun runSuspend(block: suspend () -> Unit) {
-        var failure: Throwable? = null
-        var completed = false
-        block.startCoroutine(
-            object : Continuation<Unit> {
-                override val context: CoroutineContext = EmptyCoroutineContext
-                override fun resumeWith(result: Result<Unit>) {
-                    completed = true
-                    failure = result.exceptionOrNull()
-                }
-            }
-        )
-        failure?.let { throw it }
-        assertTrue(completed, "Expected suspend test block to complete without hanging")
-    }
 
-    @Test
-    fun testConfigAndCacheDirectoriesUseDirectIndexedDbWithoutDatabaseOrConflict() = runSuspend {
+    it("testConfigAndCacheDirectoriesUseDirectIndexedDbWithoutDatabaseOrConflict") {
+
         val factory = WebNativeFactory()
         GenericUI.activeFactory = factory
 
         val configImpl = factory.createConfigDirectory("WebAsyncStudioApp", "") as WebUserDirectoryNativeImpl
         val cacheImpl = factory.createCacheDirectory("WebAsyncStudioApp", "") as WebUserDirectoryNativeImpl
 
-        assertFalse(configImpl.usesFileSystemBasePath)
-        assertFalse(cacheImpl.usesFileSystemBasePath)
-        assertEquals("genericui_user_dirs:WebAsyncStudioApp", configImpl.indexedDbDatabaseName)
-        assertEquals("genericui_user_dirs:WebAsyncStudioApp", cacheImpl.indexedDbDatabaseName)
-        assertEquals("config", configImpl.storageTableName)
-        assertEquals("cache", cacheImpl.storageTableName)
+        expect(configImpl.usesFileSystemBasePath).toBe(false)
+        expect(cacheImpl.usesFileSystemBasePath).toBe(false)
+        expect(configImpl.indexedDbDatabaseName).toEqual("genericui_user_dirs:WebAsyncStudioApp")
+        expect(cacheImpl.indexedDbDatabaseName).toEqual("genericui_user_dirs:WebAsyncStudioApp")
+        expect(configImpl.storageTableName).toEqual("config")
+        expect(cacheImpl.storageTableName).toEqual("cache")
 
         val configDir = ConfigDirectory(appName = "WebAsyncStudioApp", factory = factory)
         val cacheDir = CacheDirectory(appName = "WebAsyncStudioApp", factory = factory)
 
-        // Write to ConfigDirectory & CacheDirectory via async and sync APIs
-        assertTrue(configDir.write("workspace.json", ByteBuffer.fromString("{\"layout\":\"docked\"}")))
-        assertTrue(cacheDir.write("preview.bin", ByteBuffer.wrap(byteArrayOf(10, 20, 30, 40))))
+        expect(configDir.write("workspace.json", KNodeBuffer.from("{\"layout\":\"docked\"}"))).toBe(true)
+        expect(cacheDir.write("preview.bin", KNodeBuffer.wrap(byteArrayOf(10, 20, 30, 40)))).toBe(true)
 
-        val cfgWriter = configDir.openWritable("recent_files.txt", append = false)
-        assertTrue(cfgWriter is WebFileWritableNativeImpl)
-        cfgWriter.writeText("scene1.gui\n")
-        cfgWriter.endText("scene2.gui")
-        val cfgReader = configDir.openReadable("recent_files.txt")
-        assertTrue(cfgReader is WebFileReadableNativeImpl)
-        assertEquals("scene1.gui\nscene2.gui", cfgReader.readAllText())
+        val cfgWriter: KNodeWritable = configDir.openWritable("recent_files.txt", append = false)
+        cfgWriter.write("scene1.gui\n")
+        cfgWriter.write("scene2.gui")
+        cfgWriter.end().await()
+        val cfgReader: KNodeReadable? = configDir.openReadable("recent_files.txt")
+        expect(cfgReader).toBeNotNull(); if (cfgReader == null) throw AssertionError("Expected cfgReader to be non-null")
+        expect(cfgReader.readAll().await().toString(KNodeBufferEncoding.UTF8)).toEqual("scene1.gui\nscene2.gui")
 
-        // Verify ConfigDirectory & CacheDirectory wrote to UserDirectory IndexedDB and did NOT touch Database IndexedDB!
-        assertTrue(WebBrowserDomBridge.idbUserDirDatabaseNames().contains("genericui_user_dirs:WebAsyncStudioApp"))
-        assertTrue(WebBrowserDomBridge.idbDatabaseNames().isEmpty(), "UserDirectory must NEVER instantiate or write to Database IndexedDB")
+        expect(WebBrowserDomBridge.idbUserDirDatabaseNames().contains("genericui_user_dirs:WebAsyncStudioApp")).toBe(true)
+        expect(WebBrowserDomBridge.idbDatabaseNames().isEmpty()).toBe(true)
 
-        // Now create a Database instance with tables explicitly named "config" and "cache"
         val db = Database(databaseName = "WebAsyncStudioApp", factory = factory)
         val dbImpl = db.nativeImpl as WebDatabaseNativeImpl
-        assertTrue(dbImpl.indexedDbName.startsWith("genericui_db:"))
-        assertFalse(dbImpl.indexedDbName.startsWith("genericui_user_dirs:"))
-        assertNotEquals(configImpl.indexedDbDatabaseName, dbImpl.indexedDbName)
-        assertEquals("tbl:config", dbImpl.resolveObjectStoreName("config"))
-        assertEquals("tbl:cache", dbImpl.resolveObjectStoreName("cache"))
+        expect(dbImpl.indexedDbName.startsWith("genericui_db:")).toBe(true)
+        expect(dbImpl.indexedDbName.startsWith("genericui_user_dirs:")).toBe(false)
+        expect(dbImpl.indexedDbName).not.toEqual(configImpl.indexedDbDatabaseName)
+        expect(dbImpl.resolveObjectStoreName("config")).toEqual("tbl:config")
+        expect(dbImpl.resolveObjectStoreName("cache")).toEqual("tbl:cache")
 
-        assertTrue(db.writeText("config", "workspace.json", "DATABASE_CONFIG_VALUE"))
-        assertTrue(db.writeBytes("cache", "preview.bin", byteArrayOf(99, 98, 97)))
+        expect(db.writeText("config", "workspace.json", "DATABASE_CONFIG_VALUE")).toBe(true)
+        expect(db.writeBytes("cache", "preview.bin", byteArrayOf(99, 98, 97))).toBe(true)
 
-        // Verify raw object store names in Database IndexedDB are prefixed with "tbl:"
         val rawDbStores = WebBrowserDomBridge.idbDatabaseObjectStoreNames(dbImpl.indexedDbName)
-        assertTrue(rawDbStores.contains("tbl:config"))
-        assertTrue(rawDbStores.contains("tbl:cache"))
-        assertFalse(rawDbStores.contains("config"))
-        assertFalse(rawDbStores.contains("cache"))
+        expect(rawDbStores.contains("tbl:config")).toBe(true)
+        expect(rawDbStores.contains("tbl:cache")).toBe(true)
+        expect(rawDbStores.contains("config")).toBe(false)
+        expect(rawDbStores.contains("cache")).toBe(false)
 
-        // Verify ConfigDirectory and CacheDirectory values are 100% untouched by Database's "config" and "cache" tables!
-        assertEquals("{\"layout\":\"docked\"}", configDir.read("workspace.json")?.toString())
-        assertContentEquals(byteArrayOf(10, 20, 30, 40), cacheDir.read("preview.bin")?.toByteArray())
-        assertEquals("DATABASE_CONFIG_VALUE", db.readText("config", "workspace.json"))
-        assertContentEquals(byteArrayOf(99, 98, 97), db.readBytes("cache", "preview.bin"))
+        expect(configDir.read("workspace.json")?.toString(KNodeBufferEncoding.UTF8)).toEqual("{\"layout\":\"docked\"}")
+        expect(cacheDir.read("preview.bin")?.toByteArray()).toEqual(byteArrayOf(10, 20, 30, 40))
+        expect(db.readText("config", "workspace.json")).toEqual("DATABASE_CONFIG_VALUE")
+        expect(db.readBytes("cache", "preview.bin")).toEqual(byteArrayOf(99, 98, 97))
 
-        // Clearing Database "config" and "cache" tables does NOT affect ConfigDirectory or CacheDirectory
         db.clearTable("config")
         db.clearTable("cache")
-        assertEquals("{\"layout\":\"docked\"}", configDir.read("workspace.json")?.toString())
-        assertContentEquals(byteArrayOf(10, 20, 30, 40), cacheDir.read("preview.bin")?.toByteArray())
+        expect(configDir.read("workspace.json")?.toString(KNodeBufferEncoding.UTF8)).toEqual("{\"layout\":\"docked\"}")
+        expect(cacheDir.read("preview.bin")?.toByteArray()).toEqual(byteArrayOf(10, 20, 30, 40))
 
         db.dispose()
         dbImpl.dispose()
@@ -159,10 +118,12 @@ class WebAsyncIoDatabaseAndNetTest {
         cacheDir.dispose()
         configImpl.dispose()
         cacheImpl.dispose()
+
     }
 
-    @Test
-    fun testWebDatabaseStructuredQueriesAndStreams() = runSuspend {
+
+    it("testWebDatabaseStructuredQueriesAndStreams") {
+
         val factory = WebNativeFactory()
         GenericUI.activeFactory = factory
 
@@ -177,34 +138,28 @@ class WebAsyncIoDatabaseAndNetTest {
                 DatabaseColumnSpec("favorite", DatabaseColumnType.BOOLEAN)
             )
         )
-        assertTrue(db.defineTable(schema))
-        assertTrue(
-            db.putRecord(
+        expect(db.defineTable(schema)).toBe(true)
+        expect(db.putRecord(
                 "assets",
                 DatabaseRecord("a1")
                     .withString("name", "Brush Soft")
                     .withLong("sizeBytes", 4096L)
                     .withBoolean("favorite", true)
-            )
-        )
-        assertTrue(
-            db.putRecord(
+            )).toBe(true)
+        expect(db.putRecord(
                 "assets",
                 DatabaseRecord("a2")
                     .withString("name", "Brush Ink")
                     .withLong("sizeBytes", 8192L)
                     .withBoolean("favorite", true)
-            )
-        )
-        assertTrue(
-            db.putRecord(
+            )).toBe(true)
+        expect(db.putRecord(
                 "assets",
                 DatabaseRecord("a3")
                     .withString("name", "Eraser Hard")
                     .withLong("sizeBytes", 1024L)
                     .withBoolean("favorite", false)
-            )
-        )
+            )).toBe(true)
 
         val query = DatabaseQuery.from("assets")
             .where(
@@ -216,36 +171,35 @@ class WebAsyncIoDatabaseAndNetTest {
             .orderBy("sizeBytes", DatabaseSortDirection.DESCENDING)
 
         val results = db.query(query)
-        assertEquals(2, results.size)
-        assertEquals("a2", results[0].key)
-        assertEquals("a1", results[1].key)
-        assertEquals(3L, db.count("assets"))
+        expect(results.size).toEqual(2)
+        expect(results[0].key).toEqual("a2")
+        expect(results[1].key).toEqual("a1")
+        expect(db.count("assets")).toEqual(3L)
 
-        val writable = db.openWritable("blobs", "thumb_a1")
-        assertTrue(writable is DatabaseWritableNativeImpl)
-        writable.writeText("THUMBNAIL_PAYLOAD")
-        writable.end()
+        val writable: KNodeWritable = db.openWritable("blobs", "thumb_a1")
+        writable.write("THUMBNAIL_PAYLOAD")
+        writable.end().await()
 
-        val readable = db.openReadable("blobs", "thumb_a1")
-        assertNotNull(readable)
-        assertTrue(readable is DatabaseReadableNativeImpl)
-        assertEquals("THUMBNAIL_PAYLOAD", readable.readAllText())
+        val readable: KNodeReadable? = db.openReadable("blobs", "thumb_a1")
+        expect(readable).toBeNotNull(); if (readable == null) throw AssertionError("Expected readable to be non-null")
+        expect(readable.readAll().await().toString(KNodeBufferEncoding.UTF8)).toEqual("THUMBNAIL_PAYLOAD")
 
         db.dispose()
+
     }
 
-    @Test
-    fun testPreferenceStoreRemainsOnWindowLocalStorageWithGenericUiPrefixAndImageLoaderIsBrowserManaged() = runSuspend {
+
+    it("testPreferenceStoreRemainsOnWindowLocalStorageWithGenericUiPrefixAndImageLoaderIsBrowserManaged") {
+
         val factory = WebNativeFactory()
         GenericUI.activeFactory = factory
 
-        // Simulate a third-party JS library / browser addon entry in window.localStorage
         WebBrowserDomBridge.localStorageSetItem("browser_addon:session_id", "ext-12345")
         WebBrowserDomBridge.localStorageSetItem("analytics_sdk_flag", "enabled")
 
         val prefs = PreferenceStore(appName = "WebAsyncStudioApp", factory = factory)
-        assertEquals("window.localStorage", prefs.storageLocation)
-        assertEquals("genericui:", WebPreferenceStoreImpl.KEY_PREFIX)
+        expect(prefs.storageLocation).toEqual("window.localStorage")
+        expect(WebPreferenceStoreImpl.KEY_PREFIX).toEqual("genericui:")
 
         val changedEvents = ArrayList<Pair<String?, Any?>>()
         prefs.addChangeListener { _, key, newValue ->
@@ -254,74 +208,48 @@ class WebAsyncIoDatabaseAndNetTest {
 
         prefs.putString("ui.theme", "dark")
         prefs.putInt("ui.zoom", 125)
-        assertEquals("dark", prefs.getString("ui.theme"))
-        assertEquals(125, prefs.getInt("ui.zoom"))
-        assertTrue(prefs.contains("ui.theme"))
-        assertFalse(prefs.contains("browser_addon:session_id"))
+        expect(prefs.getString("ui.theme")).toEqual("dark")
+        expect(prefs.getInt("ui.zoom")).toEqual(125)
+        expect(prefs.contains("ui.theme")).toBe(true)
+        expect(prefs.contains("browser_addon:session_id")).toBe(false)
 
-        // Verify localStorage stores keys with the "genericui:" prefix and never bare keys
-        assertNotNull(WebBrowserDomBridge.localStorageGetItem("genericui:ui.theme"))
-        assertNotNull(WebBrowserDomBridge.localStorageGetItem("genericui:ui.zoom"))
-        assertNull(WebBrowserDomBridge.localStorageGetItem("ui.theme"))
-        assertNull(WebBrowserDomBridge.localStorageGetItem("ui.zoom"))
+        expect(WebBrowserDomBridge.localStorageGetItem("genericui:ui.theme")).toBeNotNull()
+        expect(WebBrowserDomBridge.localStorageGetItem("genericui:ui.zoom")).toBeNotNull()
+        expect(WebBrowserDomBridge.localStorageGetItem("ui.theme")).toBeNull()
+        expect(WebBrowserDomBridge.localStorageGetItem("ui.zoom")).toBeNull()
 
-        // Verify keys() returns only stripped "genericui:" logical keys and ignores third-party keys
-        assertEquals(setOf("ui.theme", "ui.zoom"), prefs.keys())
-        assertTrue(WebBrowserDomBridge.idbUserDirDatabaseNames().isEmpty(), "PreferenceStore on :web must use window.localStorage, not IndexedDB")
+        expect(prefs.keys()).toEqual(setOf("ui.theme", "ui.zoom"))
+        expect(WebBrowserDomBridge.idbUserDirDatabaseNames().isEmpty()).toBe(true)
 
-        // Verify storage events from third-party keys are ignored while "genericui:" keys notify with stripped key
         val eventCountBeforeExternal = changedEvents.size
         WebBrowserDomBridge.dispatchStorageEvent("browser_addon:session_id", "ext-99999")
-        assertEquals(eventCountBeforeExternal, changedEvents.size)
+        expect(changedEvents.size).toEqual(eventCountBeforeExternal)
 
         WebBrowserDomBridge.dispatchStorageEvent("genericui:ui.theme", "\"light\"")
-        assertEquals(eventCountBeforeExternal + 1, changedEvents.size)
-        assertEquals("ui.theme", changedEvents.last().first)
-        assertEquals("light", prefs.getString("ui.theme"))
+        expect(changedEvents.size).toEqual(eventCountBeforeExternal + 1)
+        expect(changedEvents.last().first).toEqual("ui.theme")
+        expect(prefs.getString("ui.theme")).toEqual("light")
 
-        // Verify clear() removes ONLY "genericui:" keys and preserves third-party JS library / addon keys
         prefs.clear()
-        assertTrue(prefs.keys().isEmpty())
-        assertNull(WebBrowserDomBridge.localStorageGetItem("genericui:ui.theme"))
-        assertNull(WebBrowserDomBridge.localStorageGetItem("genericui:ui.zoom"))
-        assertEquals("ext-99999", WebBrowserDomBridge.localStorageGetItem("browser_addon:session_id"))
-        assertEquals("enabled", WebBrowserDomBridge.localStorageGetItem("analytics_sdk_flag"))
+        expect(prefs.keys().isEmpty()).toBe(true)
+        expect(WebBrowserDomBridge.localStorageGetItem("genericui:ui.theme")).toBeNull()
+        expect(WebBrowserDomBridge.localStorageGetItem("genericui:ui.zoom")).toBeNull()
+        expect(WebBrowserDomBridge.localStorageGetItem("browser_addon:session_id")).toEqual("ext-99999")
+        expect(WebBrowserDomBridge.localStorageGetItem("analytics_sdk_flag")).toEqual("enabled")
 
-        // Verify ImageLoader & ImageCacheManager on :web have isWebBrowserManaged == true and never write to CacheDirectory
-        assertTrue(ImageLoader.isWebBrowserManaged)
-        assertTrue(ImageCacheManager.isWebBrowserManaged)
-        assertEquals(true, ImageLoader.activeNativeCodec?.usesBrowserManagedImageLoading)
+        expect(ImageLoader.isWebBrowserManaged).toBe(true)
+        expect(ImageCacheManager.isWebBrowserManaged).toBe(true)
+        expect(ImageLoader.activeNativeCodec?.usesBrowserManagedImageLoading).toEqual(true)
 
         val sampleImg = ImageBuffer(4, 4, PixelFormat.RGBA_8888).fill(RgbaColor(10, 120, 240, 1f))
         val encodedPng = LibPngCodec.encode(sampleImg)
 
         ImageCacheManager.putInCache("https://cdn.example.com/sprite.png", encodedPng, sampleImg)
-        assertFalse(ImageLoader.isCached("https://cdn.example.com/sprite.png"))
-        assertEquals(0, ImageCacheManager.cachedFileCount)
-        assertEquals(0L, ImageLoader.cachedDiskByteSize)
-        assertTrue(ImageLoader.cacheDirectory.listFiles().isEmpty())
+        expect(ImageLoader.isCached("https://cdn.example.com/sprite.png")).toBe(false)
+        expect(ImageCacheManager.cachedFileCount).toEqual(0)
+        expect(ImageLoader.cachedDiskByteSize).toEqual(0L)
+        expect(ImageLoader.cacheDirectory.listFiles().isEmpty()).toBe(true)
 
-        // Verify WebFileSystemNativeImpl availability, path resolution, and WebFileReadableNativeImpl / WebFileWritableNativeImpl
-        assertEquals(FileSystemAvailability.WithPermission, FileSystem.isAvailable())
-        val resolvedFsPath = FileSystem.resolve("indexdb://workspace/project.json")
-        assertEquals("/workspace/project.json", resolvedFsPath)
-        assertFalse(resolvedFsPath.contains("indexdb://"))
-
-        val fsWrite = FileSystem.openWritable("/workspace/project.json")
-        assertTrue(fsWrite is WebFileWritableNativeImpl)
-        fsWrite.writeText("{\"version\":1}")
-        fsWrite.end()
-
-        val fsRead = FileSystem.openReadable("/workspace/project.json")
-        assertTrue(fsRead is WebFileReadableNativeImpl)
-        assertEquals("{\"version\":1}", fsRead.read()?.toString())
-        fsRead.close()
-
-        WebBrowserDomBridge.isFileSystemAccessSupported = false
-        assertEquals(FileSystemAvailability.Unavailable, FileSystem.isAvailable())
-        WebBrowserDomBridge.isFileSystemAccessSupported = true
-
-        // Verify WebResourceResolverImpl.openResourceStream(resId: Int) and (resId: ResourceID)
         val rawRes = ResourceID(
             id = ResourceType.RAW.buildNumericId(42),
             type = ResourceType.RAW,
@@ -331,91 +259,31 @@ class WebAsyncIoDatabaseAndNetTest {
         WebResourceResolverImpl.registerPreloadedResource(rawRes, "{\"preloaded\":true}", "application/json")
         val resolver = factory.createResourceResolver() as WebResourceResolverImpl
         val streamById = resolver.openResourceStream(rawRes)
-        assertNotNull(streamById)
-        assertTrue(streamById is ReadableByteBuffer)
-        val bytes = streamById.read()
-        assertNotNull(bytes)
-        assertEquals("{\"preloaded\":true}", bytes.toString())
-        streamById.close()
+        expect(streamById).toBeNotNull(); if (streamById == null) throw AssertionError("Expected streamById to be non-null")
+        expect(streamById is KNodeReadable).toBe(true)
+        val payload = streamById.readAll().await()
+        expect(payload.toString(KNodeBufferEncoding.UTF8)).toEqual("{\"preloaded\":true}")
+        streamById.close().await()
 
         prefs.dispose()
+
     }
 
-    @Test
-    fun testWebNetworkingDisallowsTcpAndUdpWhileSupportingAsyncHttpAndSocketIo() = runSuspend {
+
+    it("testWebKNodeRuntimeConfigurationAndSocketIoContract") {
+
         val factory = WebNativeFactory()
         GenericUI.activeFactory = factory
+        factory.configureKNodeRuntime(KNodeEventLoop())
 
-        assertFalse(factory.supportsTcp())
-        assertFalse(factory.supportsUdp())
-        assertFalse(factory.supportsMulticastUdp())
+        val unsupported = RawSocketUnsupportedException(protocol = "UDP", backendName = "web")
+        expect(unsupported.protocol).toEqual("UDP")
 
-        assertFalse(Network.supportsTcp())
-        assertFalse(Network.supportsUdp())
-        assertFalse(Network.supportsMulticastUdp())
+        val evt = SioParser.encodeEvent("workspace:hello", listOf("web-client"))
+        val decoded = SioParser.decode(evt.textFrame)
+        expect(decoded.type).toEqual(SioPacketType.EVENT)
+        expect(decoded.eventName()).toEqual("workspace:hello")
+        expect(decoded.eventArgs()).toEqual(listOf("web-client"))
 
-        assertFailsWith<RawSocketUnsupportedException> { factory.createTcpSocket() }
-        assertFailsWith<RawSocketUnsupportedException> { factory.createUdpSocket() }
-        assertFailsWith<RawSocketUnsupportedException> { Network.openTcpSocket() }
-        assertFailsWith<RawSocketUnsupportedException> { Network.openTcpSocket("127.0.0.1", 8080) }
-        assertFailsWith<RawSocketUnsupportedException> { Network.openUdpSocket() }
-
-        // Verify WebHttpClientNativeImpl, WebHttpConnectionNativeImpl, WebHttpRequestNativeImpl, WebHttpResponseNativeImpl via HttpClient
-        val httpClient = HttpClient()
-        httpClient.registerRoute("https://api.studio.web/status") { req ->
-            HttpResponse(
-                statusCode = 200,
-                statusText = "OK",
-                headers = mapOf("Content-Type" to "application/json"),
-                bodyBytes = """{"status":"online","method":"${req.method.name}"}""".encodeToByteArray(),
-                url = req.url
-            )
-        }
-        val httpConn = httpClient.get("https://api.studio.web/status")
-        assertTrue(httpConn is WebHttpConnectionNativeImpl)
-        assertTrue(httpConn.request is WebHttpRequestNativeImpl)
-        assertTrue(httpConn.response is WebHttpResponseNativeImpl)
-        assertTrue(httpConn.isSuccessful)
-        assertEquals("""{"status":"online","method":"${HttpMethod.GET.name}"}""", httpConn.bodyText)
-        assertEquals("""{"status":"online","method":"${HttpMethod.GET.name}"}""", httpConn.read()?.toString())
-        httpConn.close()
-
-        // Verify WebBrowserDomBridge.browserFetchHook interception
-        WebBrowserDomBridge.browserFetchHook = { req ->
-            if (req.url == "https://api.studio.web/fetch-hook") {
-                HttpResponse(
-                    statusCode = 200,
-                    statusText = "OK",
-                    bodyBytes = "from-browser-fetch".encodeToByteArray(),
-                    url = req.url
-                )
-            } else {
-                null
-            }
-        }
-        assertEquals("from-browser-fetch", httpClient.getText("https://api.studio.web/fetch-hook"))
-        httpClient.dispose()
-
-        // Verify WebWebSocketNativeImpl via factory & SocketIoClient
-        val rawWs = factory.createWebSocket()
-        assertTrue(rawWs is WebWebSocketNativeImpl)
-        rawWs.dispose()
-
-        val socketIo = SocketIoClient("https://realtime.studio.web")
-        var connected = false
-        socketIo.onConnect { connected = true }
-
-        assertTrue(socketIo.connect())
-        assertTrue(connected)
-        assertTrue(socketIo.isConnected)
-        assertTrue(socketIo.emit("workspace:hello", "web-client"))
-
-        val ack = socketIo.emitWithAck("workspace:ping", "payload")
-        assertNotNull(ack)
-        assertEquals(listOf("ok"), ack)
-
-        socketIo.disconnect()
-        assertFalse(socketIo.isConnected)
-        socketIo.dispose()
     }
 }

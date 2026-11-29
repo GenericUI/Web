@@ -489,26 +489,6 @@ private external fun wasmClearTimeoutId(id: Int): Boolean
     "} return false; }")
 private external fun wasmClearIntervalId(id: Int): Boolean
 
-@JsFun("(url, method, contentType, hasContentType, body, hasBody, onSuccess, onError) => { " +
-    "if (typeof XMLHttpRequest === 'undefined') { onError('XMLHttpRequest is not available'); return; } " +
-    "const req = new XMLHttpRequest(); " +
-    "req.addEventListener('load', () => { onSuccess(typeof req.responseText === 'string' ? req.responseText : ''); }); " +
-    "req.addEventListener('error', () => { onError('Network request failed for ' + url); }); " +
-    "req.open(method, url); " +
-    "if (hasContentType) req.setRequestHeader('Content-Type', contentType); " +
-    "if (hasBody) req.send(body); else req.send(); " +
-    "}")
-private external fun wasmSendHttpRequest(
-    url: String,
-    method: String,
-    contentType: String,
-    hasContentType: Boolean,
-    body: String,
-    hasBody: Boolean,
-    onSuccess: (String) -> Unit,
-    onError: (String) -> Unit
-)
-
 @JsFun("(peer, id) => { peer.id = id; }")
 private external fun wasmSetId(peer: JsAny, id: String)
 
@@ -586,6 +566,25 @@ private external fun wasmSetScrollTop(peer: JsAny, scrollTop: Double)
 
 @JsFun("(peer, sl) => { const cur = peer.scrollLeft || 0; if (Math.abs(cur - sl) > 1) peer.scrollLeft = sl; }")
 private external fun wasmSetScrollLeft(peer: JsAny, scrollLeft: Double)
+
+@JsFun("(peer, x, y, smooth) => { " +
+    "if (smooth && typeof peer.scrollTo === 'function') { " +
+    "  try { peer.scrollTo({ left: x, top: y, behavior: 'smooth' }); return; } catch (_e) {} " +
+    "} " +
+    "peer.scrollLeft = x; peer.scrollTop = y; }")
+private external fun wasmScrollTo(peer: JsAny, x: Int, y: Int, smooth: Boolean)
+
+@JsFun("(peer, fallback) => { return typeof peer.scrollLeft === 'number' ? (peer.scrollLeft | 0) : fallback; }")
+private external fun wasmGetScrollLeft(peer: JsAny, fallback: Int): Int
+
+@JsFun("(peer, fallback) => { return typeof peer.scrollTop === 'number' ? (peer.scrollTop | 0) : fallback; }")
+private external fun wasmGetScrollTop(peer: JsAny, fallback: Int): Int
+
+@JsFun("(peer, fallback) => { const w = peer.scrollWidth || 0; return w > 0 ? (w | 0) : fallback; }")
+private external fun wasmGetScrollWidth(peer: JsAny, fallback: Int): Int
+
+@JsFun("(peer, fallback) => { const h = peer.scrollHeight || 0; return h > 0 ? (h | 0) : fallback; }")
+private external fun wasmGetScrollHeight(peer: JsAny, fallback: Int): Int
 
 @JsFun("(modalEl) => { " +
     "try { " +
@@ -1880,6 +1879,31 @@ actual object WebBrowserDomBridge {
         wasmSetScrollLeft(peer, scrollLeft)
     }
 
+    actual fun scrollTo(element: WebDomElement, x: Int, y: Int, smooth: Boolean) {
+        val peer = element.browserPeer as? JsAny ?: return
+        wasmScrollTo(peer, x, y, smooth)
+    }
+
+    actual fun getScrollLeft(element: WebDomElement, fallback: Int): Int {
+        val peer = element.browserPeer as? JsAny ?: return fallback
+        return wasmGetScrollLeft(peer, fallback)
+    }
+
+    actual fun getScrollTop(element: WebDomElement, fallback: Int): Int {
+        val peer = element.browserPeer as? JsAny ?: return fallback
+        return wasmGetScrollTop(peer, fallback)
+    }
+
+    actual fun getScrollWidth(element: WebDomElement, fallback: Int): Int {
+        val peer = element.browserPeer as? JsAny ?: return fallback
+        return wasmGetScrollWidth(peer, fallback)
+    }
+
+    actual fun getScrollHeight(element: WebDomElement, fallback: Int): Int {
+        val peer = element.browserPeer as? JsAny ?: return fallback
+        return wasmGetScrollHeight(peer, fallback)
+    }
+
     actual fun appendChild(parent: WebDomElement, child: WebDomElement) {
         val parentPeer = parent.browserPeer as? JsAny
         val childPeer = child.browserPeer as? JsAny
@@ -2066,30 +2090,6 @@ actual object WebBrowserDomBridge {
         if (isBrowserEnvironment) wasmConfirm(message) else true
 
     actual fun showPrompt(message: String, defaultValue: String): String? = defaultValue
-
-    actual fun sendHttpRequest(
-        url: String,
-        method: String,
-        contentType: String?,
-        body: String?,
-        onSuccess: (String) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        if (!isBrowserEnvironment) {
-            onError("Not running in a browser environment")
-            return
-        }
-        wasmSendHttpRequest(
-            url = url,
-            method = method,
-            contentType = contentType ?: "",
-            hasContentType = contentType != null,
-            body = body ?: "",
-            hasBody = body != null,
-            onSuccess = onSuccess,
-            onError = onError
-        )
-    }
 
     actual val hasLocalStorage: Boolean
         get() = isBrowserEnvironment && wasmHasLocalStorage()

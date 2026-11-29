@@ -25,18 +25,15 @@ import com.nexustools.genericui.style.css.CssProperty
 import com.nexustools.genericui.style.css.CssStyleSheet
 import com.nexustools.genericui.style.css.PrecompiledStyleSheet
 import com.nexustools.genericui.style.theme.SystemThemeDetector
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
+import com.nexustools.knode.jest.dsl.JestSuite
+import com.nexustools.knode.jest.dsl.JestSuiteNode
+import com.nexustools.knode.jest.dsl.jestSuite
 
-class WebStyleBootstrapAndThemeTest {
+@JestSuite
+val webStyleBootstrapAndThemeSuite: JestSuiteNode = jestSuite("WebStyleBootstrapAndThemeTest") {
 
-    @Test
-    fun testUserClassesStrictlyIsolatedFromBootstrapEnumClassesOnWebDomElement() {
+    it("testUserClassesStrictlyIsolatedFromBootstrapEnumClassesOnWebDomElement") {
+
         val factory = WebNativeFactory()
         GenericUI.activeFactory = factory
         val window = Window("Test Window")
@@ -48,12 +45,12 @@ class WebStyleBootstrapAndThemeTest {
         val dom = webImpl.nativeWidget
 
         // Initially no user classes and no Bootstrap type
-        assertTrue(btn.getClasses().isEmpty())
-        assertTrue(webImpl.getClasses().isEmpty())
-        assertEquals("", btn.getClass())
+        expect(btn.getClasses().isEmpty()).toBe(true)
+        expect(webImpl.getClasses().isEmpty()).toBe(true)
+        expect(btn.getClass()).toEqual("")
 
-        // Configure Bootstrap properties via component.getBootstrap()
-        val bs = btn.getBootstrap()
+        // Configure Bootstrap properties via component.bootstrap
+        val bs = btn.bootstrap
         bs.type = BootstrapType.DANGER
         bs.size = BootstrapSize.LG
         bs.width = BootstrapWidth.W_100
@@ -62,50 +59,52 @@ class WebStyleBootstrapAndThemeTest {
         bs.paddingX = SpacingScale.S4
 
         // Bootstrap enum classes are NEVER visible in getClasses() / hasClass() / getClass()
-        assertTrue(btn.getClasses().isEmpty())
-        assertFalse(btn.hasClass("btn"))
-        assertFalse(btn.hasClass("btn-danger"))
-        assertFalse(btn.hasClass("btn-lg"))
-        assertFalse(btn.hasClass("w-100"))
-        assertFalse(webImpl.hasClass("btn-danger"))
-        assertEquals("", webImpl.getClass())
+        expect(btn.getClasses().isEmpty()).toBe(true)
+        expect(btn.hasClass("btn")).toBe(false)
+        expect(btn.hasClass("btn-danger")).toBe(false)
+        expect(btn.hasClass("btn-lg")).toBe(false)
+        expect(btn.hasClass("w-100")).toBe(false)
+        expect(webImpl.hasClass("btn-danger")).toBe(false)
+        expect(webImpl.getClass()).toEqual("")
 
         // Yet on WebDomElement, the enum classes are present in enumClasses and effective DOM className
-        assertTrue("btn" in dom.enumClasses)
-        assertTrue("btn-danger" in dom.enumClasses)
-        assertTrue("btn-lg" in dom.enumClasses)
-        assertTrue("w-100" in dom.enumClasses)
-        assertTrue("h-50" in dom.enumClasses)
-        assertTrue("mt-3" in dom.enumClasses)
-        assertTrue("px-4" in dom.enumClasses)
+        expect("btn" in dom.enumClasses).toBe(true)
+        expect("btn-danger" in dom.enumClasses).toBe(true)
+        expect("btn-lg" in dom.enumClasses).toBe(true)
+        expect("w-100" in dom.enumClasses).toBe(true)
+        expect("h-50" in dom.enumClasses).toBe(true)
+        expect("mt-3" in dom.enumClasses).toBe(true)
+        expect("px-4" in dom.enumClasses).toBe(true)
         val effectiveClass = dom.getEffectiveDomClassName()
-        assertTrue(effectiveClass.contains("btn-danger"))
-        assertTrue(effectiveClass.contains("w-100"))
+        expect(effectiveClass.contains("btn-danger")).toBe(true)
+        expect(effectiveClass.contains("w-100")).toBe(true)
 
         // Adding a custom user class makes ONLY the user class visible in getClasses() / hasClass()
         btn.addClass("my-custom-btn")
-        assertEquals(setOf("my-custom-btn"), btn.getClasses())
-        assertEquals(setOf("my-custom-btn"), webImpl.getClasses())
-        assertTrue(btn.hasClass("my-custom-btn"))
-        assertFalse(btn.hasClass("btn-danger"))
-        assertTrue(dom.getEffectiveDomClassName().contains("my-custom-btn"))
-        assertTrue(dom.getEffectiveDomClassName().contains("btn-danger"))
+        expect(btn.getClasses()).toEqual(setOf("my-custom-btn"))
+        expect(webImpl.getClasses()).toEqual(setOf("my-custom-btn"))
+        expect(btn.hasClass("my-custom-btn")).toBe(true)
+        expect(btn.hasClass("btn-danger")).toBe(false)
+        expect(dom.getEffectiveDomClassName().contains("my-custom-btn")).toBe(true)
+        expect(dom.getEffectiveDomClassName().contains("btn-danger")).toBe(true)
 
         // Null-clearing or setting BootstrapType.NONE removes semantic enum classes while preserving user classes
         bs.type = BootstrapType.NONE
-        assertFalse("btn-danger" in dom.enumClasses)
-        assertFalse("btn-" in dom.enumClasses)
+        expect("btn-danger" in dom.enumClasses).toBe(false)
+        expect("btn-" in dom.enumClasses).toBe(false)
         bs.type = null
         bs.size = null
         bs.width = null
-        assertFalse("btn-danger" in dom.enumClasses)
-        assertFalse("btn-lg" in dom.enumClasses)
-        assertFalse("w-100" in dom.enumClasses)
-        assertEquals(setOf("my-custom-btn"), btn.getClasses())
+        expect("btn-danger" in dom.enumClasses).toBe(false)
+        expect("btn-lg" in dom.enumClasses).toBe(false)
+        expect("w-100" in dom.enumClasses).toBe(false)
+        expect(btn.getClasses()).toEqual(setOf("my-custom-btn"))
+
     }
 
-    @Test
-    fun testComponentStyleInlineCssImportantNullClearingAndCustomCursorInWebDom() {
+
+    it("testComponentStyleInlineCssImportantNullClearingAndCustomCursorInWebDom") {
+
         val factory = WebNativeFactory()
         GenericUI.activeFactory = factory
         val window = Window("Style Window")
@@ -116,9 +115,9 @@ class WebStyleBootstrapAndThemeTest {
         val webImpl = btn.nativeImpl as WebButtonImpl
         val dom = webImpl.nativeWidget
 
-        val style = btn.getStyle()
+        val style = btn.style
         style.backgroundColor = RgbaColor.fromHex("#112233")
-        style.setImportant(CssProperty.BACKGROUND_COLOR, true)
+        style.markImportant(CssProperty.BACKGROUND_COLOR, true)
         style.width = CssLength.percent(75f)
         style.cursor = CssCustomCursor(
             urlOrPath = "/assets/cursors/brush.png",
@@ -127,41 +126,43 @@ class WebStyleBootstrapAndThemeTest {
             fallback = CssCursor.CROSSHAIR
         )
 
-        assertEquals("rgb(17, 34, 51)", dom.getStyle("background-color"))
-        assertTrue(dom.isStyleImportant("background-color"))
-        assertEquals("75%", dom.getStyle("width"))
-        assertEquals("url('/assets/cursors/brush.png') 4 12, crosshair", dom.getStyle("cursor"))
+        expect(dom.getStyle("background-color")).toEqual("rgb(17, 34, 51)")
+        expect(dom.isStyleImportant("background-color")).toBe(true)
+        expect(dom.getStyle("width")).toEqual("75%")
+        expect(dom.getStyle("cursor")).toEqual("url('/assets/cursors/brush.png') 4 12, crosshair")
 
         val outerHtml = dom.toOuterHtml()
-        assertTrue(outerHtml.contains("background-color: rgb(17, 34, 51) !important"))
-        assertTrue(outerHtml.contains("4 12, crosshair"))
+        expect(outerHtml.contains("background-color: rgb(17, 34, 51) !important")).toBe(true)
+        expect(outerHtml.contains("4 12, crosshair")).toBe(true)
 
         // Null-clearing a style property removes it from WebDomElement.style and clears !important
         style.backgroundColor = null
-        assertNull(dom.getStyle("background-color"))
-        assertFalse(dom.isStyleImportant("background-color"))
+        expect(dom.getStyle("background-color")).toBeNull()
+        expect(dom.isStyleImportant("background-color")).toBe(false)
+
     }
 
-    @Test
-    fun testThemeModeAutoDefaultAndStyleSheetLinkInjection() {
+
+    it("testThemeModeAutoDefaultAndStyleSheetLinkInjection") {
+
         val factory = WebNativeFactory()
         val appImpl = factory.createApplication() as WebApplicationImpl
         WebStyleSheetManager.clear(appImpl.nativeApplication)
 
         // Default themeMode is ThemeMode.AUTO
-        assertEquals(ThemeMode.AUTO, appImpl.getThemeMode())
+        expect(appImpl.getThemeMode()).toEqual(ThemeMode.AUTO)
 
         SystemThemeDetector.overrideDetectedTheme = ThemeMode.LIGHT
         appImpl.setThemeMode(ThemeMode.AUTO)
-        assertEquals("light", appImpl.appliedBootstrapTheme)
+        expect(appImpl.appliedBootstrapTheme).toEqual("light")
 
         SystemThemeDetector.overrideDetectedTheme = ThemeMode.DARK
         appImpl.setThemeMode(ThemeMode.AUTO)
-        assertEquals("dark", appImpl.appliedBootstrapTheme)
+        expect(appImpl.appliedBootstrapTheme).toEqual("dark")
         SystemThemeDetector.overrideDetectedTheme = null
 
         appImpl.setThemeMode(ThemeMode.LIGHT)
-        assertEquals("light", appImpl.appliedBootstrapTheme)
+        expect(appImpl.appliedBootstrapTheme).toEqual("light")
 
         // Adding a stylesheet with .scss path normalizes to .css and mounts <link rel="stylesheet" href="..."> in <head>
         val sheet = object : PrecompiledStyleSheet {
@@ -172,100 +173,107 @@ class WebStyleBootstrapAndThemeTest {
         }
         appImpl.addStyleSheet(sheet)
 
-        assertTrue(WebStyleSheetManager.getActiveStyleSheetHrefs().contains("styles/studio-theme.css"))
-        assertTrue(appImpl.nativeApplication.children.none { it.tagName == "link" })
+        expect(WebStyleSheetManager.getActiveStyleSheetHrefs().contains("styles/studio-theme.css")).toBe(true)
+        expect(appImpl.nativeApplication.children.none { it.tagName == "link" }).toBe(true)
         val linkNode = WebStyleSheetManager.getHeadStyleSheetLink("styles/studio-theme.css")
-        assertTrue(linkNode != null, "Expected <link rel=\"stylesheet\" href=\"styles/studio-theme.css\"> in <head>")
-        assertEquals("stylesheet", linkNode.getAttribute("rel"))
+        expect(linkNode).toBeNotNull(); if (linkNode == null) throw AssertionError("Expected linkNode to be non-null")
+        expect(linkNode.getAttribute("rel")).toEqual("stylesheet")
 
         // Removing the stylesheet removes the <link> node from <head>
         appImpl.removeStyleSheet(sheet)
-        assertFalse(WebStyleSheetManager.getActiveStyleSheetHrefs().contains("styles/studio-theme.css"))
+        expect(WebStyleSheetManager.getActiveStyleSheetHrefs().contains("styles/studio-theme.css")).toBe(false)
         val removedLink = WebStyleSheetManager.getHeadStyleSheetLink("styles/studio-theme.css")
-        assertNull(removedLink)
+        expect(removedLink).toBeNull()
+
     }
 
-    @Test
-    fun testWebStyleSheetEngineDisabledAndApplyComputedStyleDoesNotStampInlineStyles() {
+
+    it("testWebStyleSheetEngineDisabledAndApplyComputedStyleDoesNotStampInlineStyles") {
+
         val factory = WebNativeFactory()
-        assertFalse(factory.isStyleSheetEngineEnabled)
+        expect(factory.isStyleSheetEngineEnabled).toBe(false)
 
         val btnImpl = factory.createButton() as WebButtonImpl
         val computed = ComputedStyle(
             backgroundColor = RgbaColor(255, 0, 0),
-            minHeight = "100%"
+            minHeight = CssLength.percent(100f)
         )
         btnImpl.applyComputedStyle(computed)
 
-        assertNull(btnImpl.nativeWidget.getStyle("background-color"))
-        assertNull(btnImpl.nativeWidget.getStyle("min-height"))
+        expect(btnImpl.nativeWidget.getStyle("background-color")).toBeNull()
+        expect(btnImpl.nativeWidget.getStyle("min-height")).toBeNull()
+
     }
 
-    @Test
-    fun testWebCssStyleTranslatorTranslatesTypedComponentStyleAndBootstrapProperties() {
+
+    it("testWebCssStyleTranslatorTranslatesTypedComponentStyleAndBootstrapProperties") {
+
         val style = com.nexustools.genericui.style.css.ComponentStyle().apply {
-            setBackgroundColor(RgbaColor(13, 110, 253), important = true)
-            setTextColor(RgbaColor(255, 255, 255))
-            setWidth(CssLength.px(240f))
-            setHeight(CssLength.percent(50f))
-            setPadding(CssEdgeLengths.symmetric(CssLength.px(8f), CssLength.px(16f)))
-            setBorderRadius(CssCornerRadii.px(10f))
-            setDisplay(CssDisplay.FLEX)
-            setFlexDirection(FlexDirection.ROW)
-            setJustifyContent(JustifyContent.BETWEEN)
-            setAlignItems(AlignItems.CENTER)
-            setGap(CssLength.px(12f))
-            setZIndex(42)
+            backgroundColor = RgbaColor(13, 110, 253)
+            markImportant(CssProperty.BACKGROUND_COLOR, true)
+            color = RgbaColor(255, 255, 255)
+            width = CssLength.px(240f)
+            height = CssLength.percent(50f)
+            padding = CssEdgeLengths.symmetric(CssLength.px(8f), CssLength.px(16f))
+            borderRadius = CssCornerRadii.px(10f)
+            display = CssDisplay.FLEX
+            flexDirection = FlexDirection.ROW
+            justifyContent = JustifyContent.BETWEEN
+            alignItems = AlignItems.CENTER
+            gap = CssLength.px(12f)
+            zIndex = 42
         }
 
         val decls = com.nexustools.genericui.web.style.WebCssStyleTranslator.toInlineCssDeclarations(style)
-        assertEquals("rgb(13, 110, 253)" to true, decls["background-color"])
-        assertEquals("rgb(255, 255, 255)" to false, decls["color"])
-        assertEquals("240px" to false, decls["width"])
-        assertEquals("50%" to false, decls["height"])
-        assertEquals("8px 16px" to false, decls["padding"])
-        assertEquals("10px" to false, decls["border-radius"])
-        assertEquals("flex" to false, decls["display"])
-        assertEquals("row" to false, decls["flex-direction"])
-        assertEquals("space-between" to false, decls["justify-content"])
-        assertEquals("center" to false, decls["align-items"])
-        assertEquals("12px" to false, decls["gap"])
-        assertEquals("42" to false, decls["z-index"])
+        expect(decls["background-color"]).toEqual("rgb(13, 110, 253)" to true)
+        expect(decls["color"]).toEqual("rgb(255, 255, 255)" to false)
+        expect(decls["width"]).toEqual("240px" to false)
+        expect(decls["height"]).toEqual("50%" to false)
+        expect(decls["padding"]).toEqual("8px 16px" to false)
+        expect(decls["border-radius"]).toEqual("10px" to false)
+        expect(decls["display"]).toEqual("flex" to false)
+        expect(decls["flex-direction"]).toEqual("row" to false)
+        expect(decls["justify-content"]).toEqual("space-between" to false)
+        expect(decls["align-items"]).toEqual("center" to false)
+        expect(decls["gap"]).toEqual("12px" to false)
+        expect(decls["z-index"]).toEqual("42" to false)
 
         val inlineCss = com.nexustools.genericui.web.style.WebCssStyleTranslator.toInlineCssString(style)
-        assertTrue(inlineCss.contains("background-color: rgb(13, 110, 253) !important"))
-        assertTrue(inlineCss.contains("width: 240px"))
+        expect(inlineCss.contains("background-color: rgb(13, 110, 253) !important")).toBe(true)
+        expect(inlineCss.contains("width: 240px")).toBe(true)
 
         val bootstrap = com.nexustools.genericui.style.bootstrap.ComponentBootstrap().apply {
-            setType(BootstrapType.SUCCESS)
-            setOutline(true)
-            setSize(BootstrapSize.SM)
-            setDisplay(DisplayMode.FLEX)
-            setMargin(SpacingScale.TWO)
+            type = BootstrapType.SUCCESS
+            outline = true
+            size = BootstrapSize.SM
+            display = DisplayMode.FLEX
+            margin = SpacingScale.TWO
         }
         val bsClasses = com.nexustools.genericui.web.style.WebCssStyleTranslator.toBootstrapClassSet(bootstrap, "btn")
-        assertTrue("btn" in bsClasses)
-        assertTrue("btn-outline-success" in bsClasses)
-        assertTrue("btn-sm" in bsClasses)
-        assertTrue("d-flex" in bsClasses)
-        assertTrue("m-2" in bsClasses)
+        expect("btn" in bsClasses).toBe(true)
+        expect("btn-outline-success" in bsClasses).toBe(true)
+        expect("btn-sm" in bsClasses).toBe(true)
+        expect("d-flex" in bsClasses).toBe(true)
+        expect("m-2" in bsClasses).toBe(true)
+
     }
 
-    @Test
-    fun testRuntimeThemeConfigAndSetThemeColorInjectAndUpdateRuntimeThemeStyleElement() {
+
+    it("testRuntimeThemeConfigAndSetThemeColorInjectAndUpdateRuntimeThemeStyleElement") {
+
         WebStyleSheetManager.clear()
         val factory = WebNativeFactory()
         val appImpl = factory.createApplication() as WebApplicationImpl
 
-        assertNull(WebStyleSheetManager.getRuntimeThemeStyleElement())
+        expect(WebStyleSheetManager.getRuntimeThemeStyleElement()).toBeNull()
 
         appImpl.setThemeColor("#e83e8c")
         val afterThemeColorEl = WebStyleSheetManager.getRuntimeThemeStyleElement()
-        assertNotNull(afterThemeColorEl)
-        assertEquals(WebStyleSheetManager.RUNTIME_THEME_STYLE_ID, afterThemeColorEl.id)
-        assertTrue(afterThemeColorEl.textContent.contains("--bs-primary: #e83e8c;"))
-        assertTrue(afterThemeColorEl.textContent.contains(".btn-primary"))
-        assertTrue(appImpl.nativeApplication.children.none { it.tagName == "style" })
+        expect(afterThemeColorEl).toBeNotNull(); if (afterThemeColorEl == null) throw AssertionError("Expected afterThemeColorEl to be non-null")
+        expect(afterThemeColorEl.id).toEqual(WebStyleSheetManager.RUNTIME_THEME_STYLE_ID)
+        expect(afterThemeColorEl.textContent.contains("--bs-primary: #e83e8c;")).toBe(true)
+        expect(afterThemeColorEl.textContent.contains(".btn-primary")).toBe(true)
+        expect(appImpl.nativeApplication.children.none { it.tagName == "style" }).toBe(true)
 
         val customConfig = com.nexustools.genericui.style.theme.ThemeConfig(
             mode = ThemeMode.DARK,
@@ -276,21 +284,23 @@ class WebStyleBootstrapAndThemeTest {
             )
         )
         appImpl.setThemeConfig(customConfig)
-        assertEquals("dark", appImpl.appliedBootstrapTheme)
+        expect(appImpl.appliedBootstrapTheme).toEqual("dark")
         val afterConfigEl = WebStyleSheetManager.getHeadStyleSheetLink(WebStyleSheetManager.RUNTIME_THEME_STYLE_ID)
-        assertNotNull(afterConfigEl)
+        expect(afterConfigEl).toBeNotNull(); if (afterConfigEl == null) throw AssertionError("Expected afterConfigEl to be non-null")
         val css = afterConfigEl.textContent
-        assertTrue(css.contains("--bs-primary: #20c997;"))
-        assertTrue(css.contains("--bs-secondary: #6c757d;"))
-        assertTrue(css.contains("--bs-danger: #dc3545;"))
-        assertTrue(css.contains(".btn-primary"))
-        assertTrue(css.contains(".bg-primary"))
-        assertTrue(css.contains(".text-primary"))
-        assertTrue(css.contains(".border-primary"))
+        expect(css.contains("--bs-primary: #20c997;")).toBe(true)
+        expect(css.contains("--bs-secondary: #6c757d;")).toBe(true)
+        expect(css.contains("--bs-danger: #dc3545;")).toBe(true)
+        expect(css.contains(".btn-primary")).toBe(true)
+        expect(css.contains(".bg-primary")).toBe(true)
+        expect(css.contains(".text-primary")).toBe(true)
+        expect(css.contains(".border-primary")).toBe(true)
+
     }
 
-    @Test
-    fun testWebStyledComponentCompositeSliderAnimationAndCompiledModuleStyleMounting() {
+
+    it("testWebStyledComponentCompositeSliderAnimationAndCompiledModuleStyleMounting") {
+
         WebStyleSheetManager.clear()
         WebBrowserDomBridge.clearPreloadedResources()
         com.nexustools.genericui.style.css.StyleSheetRegistry.clear()
@@ -324,25 +334,22 @@ class WebStyleBootstrapAndThemeTest {
             override val cssResourcePath: String = "genericui-theme.css"
         })
         val activeHrefs = WebStyleSheetManager.getActiveStyleSheetHrefs()
-        assertTrue(activeHrefs.contains("gui/genericui-theme.css"))
+        expect(activeHrefs.contains("gui/genericui-theme.css")).toBe(true)
         val decodedMountedCss = activeHrefs
             .filter { com.nexustools.genericui.res.DataUrlCodec.isDataUrl(it) }
             .mapNotNull { com.nexustools.genericui.res.DataUrlCodec.decodeUtf8Text(it) }
-        assertTrue(
-            decodedMountedCss.any {
+        expect(decodedMountedCss.any {
                 it.contains("@keyframes fadeSlideOut") && it.contains("translateY(8px)")
-            },
-            "Expected compiled module style.scss @keyframes to mount in <head>"
-        )
+            }).toBe(true)
 
         // 2. Verify StyledComponent & StyledSlider (Composite backed by WebStyledContainerImpl)
         val styledComp = com.nexustools.genericui.component.surface.styled.StyledComponent("custom-swatch")
-        styledComp.getStyle().apply {
-            setOpacity(0.75f)
-            setCursor(com.nexustools.genericui.enums.css.CssCursor.NONE)
-            setPointerEvents(com.nexustools.genericui.enums.css.CssPointerEvents.NONE)
-            setAnimation("fadeSlideOut 250ms ease-out forwards")
-            setBackdropFilter(com.nexustools.genericui.style.css.CssFilter.blur(CssLength.px(6f)))
+        styledComp.style.apply {
+            opacity = 0.75f
+            cursor = com.nexustools.genericui.enums.css.CssCursor.NONE
+            pointerEvents = com.nexustools.genericui.enums.css.CssPointerEvents.NONE
+            animations = com.nexustools.genericui.style.css.CssAnimationSpec.parseList("fadeSlideOut 250ms ease-out forwards")
+            backdropFilter = com.nexustools.genericui.style.css.CssFilter.blur(CssLength.px(6f))
         }
         val slider = com.nexustools.genericui.component.form.styled.StyledSlider(value = 0.5, min = 0.0, max = 1.0)
         val window = com.nexustools.genericui.component.shell.Window("Composite Web Test")
@@ -351,20 +358,20 @@ class WebStyleBootstrapAndThemeTest {
         window.show(factory)
 
         val compImpl = styledComp.nativeImpl as? WebStyledComponentImpl
-        assertNotNull(compImpl)
-        assertEquals("genericui:styled-component", compImpl.nativeWidget.tagName)
-        assertEquals("0.75", compImpl.nativeWidget.getStyle("opacity"))
-        assertEquals("none", compImpl.nativeWidget.getStyle("cursor"))
-        assertEquals("none", compImpl.nativeWidget.getStyle("pointer-events"))
-        assertEquals("fadeSlideOut 250ms ease-out forwards", compImpl.nativeWidget.getStyle("animation"))
-        assertEquals("blur(6px)", compImpl.nativeWidget.getStyle("backdrop-filter"))
-        assertTrue(compImpl.nativeWidget.hasPointerEventsDisabled())
+        expect(compImpl).toBeNotNull(); if (compImpl == null) throw AssertionError("Expected compImpl to be non-null")
+        expect(compImpl.nativeWidget.tagName).toEqual("genericui:styled-component")
+        expect(compImpl.nativeWidget.getStyle("opacity")).toEqual("0.75")
+        expect(compImpl.nativeWidget.getStyle("cursor")).toEqual("none")
+        expect(compImpl.nativeWidget.getStyle("pointer-events")).toEqual("none")
+        expect(compImpl.nativeWidget.getStyle("animation")).toEqual("fadeSlideOut 250ms ease-out forwards")
+        expect(compImpl.nativeWidget.getStyle("backdrop-filter")).toEqual("blur(6px)")
+        expect(compImpl.nativeWidget.hasPointerEventsDisabled()).toBe(true)
 
         // Verify pointer-events: none blocks clicks cleanly in headless WebDomElement
         var clickedCount = 0
         styledComp.onClick = { clickedCount++ }
         compImpl.nativeWidget.dispatchEvent("click")
-        assertEquals(0, clickedCount)
+        expect(clickedCount).toEqual(0)
 
         // Verify StyledComponent hover visuals override and restore cleanly
         compImpl.setStyledVisuals(
@@ -381,40 +388,41 @@ class WebStyleBootstrapAndThemeTest {
             )
         )
         compImpl.setHoveredState(true)
-        assertEquals("rgb(40, 50, 60)", compImpl.nativeWidget.getStyle("background-color"))
-        assertNotNull(compImpl.nativeWidget.getStyle("box-shadow"))
+        expect(compImpl.nativeWidget.getStyle("background-color")).toEqual("rgb(40, 50, 60)")
+        expect(compImpl.nativeWidget.getStyle("box-shadow")).toBeNotNull()
         compImpl.setHoveredState(false)
-        assertEquals("rgb(10, 20, 30)", compImpl.nativeWidget.getStyle("background-color"))
-        assertNull(compImpl.nativeWidget.getStyle("box-shadow"))
+        expect(compImpl.nativeWidget.getStyle("background-color")).toEqual("rgb(10, 20, 30)")
+        expect(compImpl.nativeWidget.getStyle("box-shadow")).toBeNull()
 
         // Verify StyledSlider realizes as <genericui:styled-slider> backed by WebStyledContainerImpl with 3 sealed DOM children
         val sliderImpl = slider.nativeImpl as? WebStyledContainerImpl
-        assertNotNull(sliderImpl)
-        assertEquals("genericui:styled-slider", sliderImpl.nativeWidget.tagName)
-        assertEquals(3, sliderImpl.nativeWidget.children.size)
-        assertEquals("button", sliderImpl.nativeWidget.children[0].tagName)
-        assertEquals("genericui:styled-component", sliderImpl.nativeWidget.children[1].tagName)
-        assertEquals("button", sliderImpl.nativeWidget.children[2].tagName)
+        expect(sliderImpl).toBeNotNull(); if (sliderImpl == null) throw AssertionError("Expected sliderImpl to be non-null")
+        expect(sliderImpl.nativeWidget.tagName).toEqual("genericui:styled-slider")
+        expect(sliderImpl.nativeWidget.children.size).toEqual(3)
+        expect(sliderImpl.nativeWidget.children[0].tagName).toEqual("button")
+        expect(sliderImpl.nativeWidget.children[1].tagName).toEqual("genericui:styled-component")
+        expect(sliderImpl.nativeWidget.children[2].tagName).toEqual("button")
 
         // 3. Verify WebCssStyleTranslator translates animation & pointer-events & cursor
         val animDecls = com.nexustools.genericui.web.style.WebCssStyleTranslator.toInlineCssDeclarations(
             com.nexustools.genericui.style.css.ComponentStyle().apply {
-                setAnimationName("pulseGlow")
-                setAnimationDuration("1s")
-                setAnimationIterationCount("infinite")
-                setCursor(com.nexustools.genericui.enums.css.CssCursor.NONE)
+                animationNames = listOf("pulseGlow")
+                animationDurations = listOf(CssLength.s(1f))
+                animationIterationCounts = listOf(com.nexustools.genericui.style.css.CssIterationCount.Infinite)
+                cursor = com.nexustools.genericui.enums.css.CssCursor.NONE
             }
         )
-        assertEquals("pulseGlow" to false, animDecls["animation-name"])
-        assertEquals("1s" to false, animDecls["animation-duration"])
-        assertEquals("infinite" to false, animDecls["animation-iteration-count"])
-        assertEquals("none" to false, animDecls["cursor"])
+        expect(animDecls["animation-name"]).toEqual("pulseGlow" to false)
+        expect(animDecls["animation-duration"]).toEqual("1s" to false)
+        expect(animDecls["animation-iteration-count"]).toEqual("infinite" to false)
+        expect(animDecls["cursor"]).toEqual("none" to false)
 
         // Cleanup
-        assertTrue(appImpl.nativeApplication.children.none { it.tagName in setOf("link", "style", "script") })
+        expect(appImpl.nativeApplication.children.none { it.tagName in setOf("link", "style", "script") }).toBe(true)
         com.nexustools.genericui.core.GenericUI.activeFactory = null
         com.nexustools.genericui.style.css.StyleSheetRegistry.clear()
         WebStyleSheetManager.clear()
         WebBrowserDomBridge.clearPreloadedResources()
+
     }
 }

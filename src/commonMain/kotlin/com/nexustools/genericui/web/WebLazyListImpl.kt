@@ -1,6 +1,7 @@
 package com.nexustools.genericui.web
 
 import com.nexustools.genericui.core.NativeImpl
+import com.nexustools.genericui.enums.bootstrap.OverflowBehavior
 import com.nexustools.genericui.enums.ui.Orientation
 import com.nexustools.genericui.nativeimpl.lazy.LazyListNativeImpl
 import com.nexustools.genericui.style.css.ComponentStyle
@@ -198,6 +199,10 @@ class WebLazyListImpl : WebBaseContainerNativeImpl("genericui:lazylist", "lazy-l
 
     override fun applyComputedStyle(style: ComputedStyle) {
         super<WebBaseContainerNativeImpl>.applyComputedStyle(style)
+        ensureScrollContainerStyles()
+    }
+
+    override fun syncOverflowPolicy(overflowX: OverflowBehavior, overflowY: OverflowBehavior) {
         ensureScrollContainerStyles()
     }
 

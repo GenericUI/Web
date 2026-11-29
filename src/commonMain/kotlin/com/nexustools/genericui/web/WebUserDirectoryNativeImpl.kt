@@ -1,8 +1,5 @@
 package com.nexustools.genericui.web
 
-import com.nexustools.genericui.io.ByteBuffer
-import com.nexustools.genericui.nativeimpl.io.FileReadableNativeImpl
-import com.nexustools.genericui.nativeimpl.io.FileWritableNativeImpl
 import com.nexustools.genericui.nativeimpl.system.UserDirectoryNativeImpl
 
 /**
@@ -154,45 +151,6 @@ class WebUserDirectoryNativeImpl(
             total += fileSize(name)
         }
         return total
-    }
-
-    override suspend fun readAsync(fileName: String): ByteBuffer? =
-        readBytes(fileName)?.let { ByteBuffer.wrap(it) }
-
-    override suspend fun writeAsync(
-        fileName: String,
-        buffer: ByteBuffer,
-        append: Boolean
-    ): Boolean {
-        if (isDisposed) return false
-        val incoming = buffer.toByteArray()
-        return if (append) {
-            val existing = readBytes(fileName)
-            val merged = if (existing == null || existing.isEmpty()) incoming else existing + incoming
-            writeBytes(fileName, merged)
-        } else {
-            writeBytes(fileName, incoming)
-        }
-    }
-
-    override suspend fun openReadableAsync(fileName: String): FileReadableNativeImpl? {
-        val bytes = readBytes(fileName) ?: return null
-        return WebFileReadableNativeImpl(initialBytes = bytes, filePath = resolveFilePath(fileName))
-    }
-
-    override suspend fun openWritableAsync(
-        fileName: String,
-        append: Boolean
-    ): FileWritableNativeImpl {
-        val initial = if (append) readBytes(fileName) ?: ByteArray(0) else ByteArray(0)
-        return WebFileWritableNativeImpl(
-            initialBytes = initial,
-            filePath = resolveFilePath(fileName),
-            appendMode = append,
-            onCommit = { committed ->
-                writeBytes(fileName, committed)
-            }
-        )
     }
 
     override fun dispose() {

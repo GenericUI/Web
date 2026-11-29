@@ -4,16 +4,11 @@ import com.nexustools.genericui.enums.bootstrap.BootstrapType
 import com.nexustools.genericui.image.ImageBuffer
 import com.nexustools.genericui.image.ImageColorSpace
 import com.nexustools.genericui.image.PixelFormat
-import com.nexustools.genericui.nativeimpl.net.WebSocketNativeImpl
-import com.nexustools.genericui.net.http.HttpRequest
-import com.nexustools.genericui.net.http.HttpResponse
 import com.nexustools.genericui.res.DataUrlCodec
 import com.nexustools.genericui.style.color.RgbaColor
 import com.nexustools.genericui.util.db.DatabaseRecord
 import com.nexustools.genericui.util.db.DatabaseTableSchema
 import com.nexustools.genericui.util.db.DatabaseValue
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 /**
  * Multiplatform bridge synchronizing [WebDomElement] nodes and events with the live browser DOM
@@ -43,6 +38,11 @@ expect object WebBrowserDomBridge {
     fun syncAccept(element: WebDomElement, accept: String)
     fun syncScrollTop(element: WebDomElement, scrollTop: Double)
     fun syncScrollLeft(element: WebDomElement, scrollLeft: Double)
+    fun scrollTo(element: WebDomElement, x: Int, y: Int, smooth: Boolean = false)
+    fun getScrollLeft(element: WebDomElement, fallback: Int): Int
+    fun getScrollTop(element: WebDomElement, fallback: Int): Int
+    fun getScrollWidth(element: WebDomElement, fallback: Int): Int
+    fun getScrollHeight(element: WebDomElement, fallback: Int): Int
 
     fun appendChild(parent: WebDomElement, child: WebDomElement)
     fun insertChildAt(parent: WebDomElement, index: Int, child: WebDomElement)
@@ -97,15 +97,6 @@ expect object WebBrowserDomBridge {
     fun showAlert(message: String)
     fun showConfirm(message: String): Boolean
     fun showPrompt(message: String, defaultValue: String): String?
-
-    fun sendHttpRequest(
-        url: String,
-        method: String,
-        contentType: String?,
-        body: String?,
-        onSuccess: (String) -> Unit,
-        onError: (String) -> Unit
-    )
 
     val hasLocalStorage: Boolean
     fun localStorageGetItem(key: String): String?
@@ -445,7 +436,7 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
         }
     }
 
-    runCatching {
+    try {
         val table = com.nexustools.genericui.res.Resources.activeTable
         val matchedResId = table.findResourceId(com.nexustools.genericui.resources.ResourceType.DRAWABLE, clean)
             ?: table.getDrawableByName(clean)?.resId
@@ -485,6 +476,8 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
                 }
             }
         }
+    } catch (_: Throwable) {
+        // Ignore if active resource table has not been initialized yet
     }
 
     return keys.toList()
@@ -524,7 +517,11 @@ internal fun registerPreloadedResourceInMemory(
     val resolvedMime = mimeType.trim().ifEmpty { DataUrlCodec.guessMimeType(key) }
     val dataUrl = DataUrlCodec.encodeBytes(bytes, resolvedMime)
     val resolvedText = text ?: if (isTextLikeMimeType(resolvedMime)) {
-        runCatching { bytes.decodeToString() }.getOrNull()
+        try {
+            bytes.decodeToString()
+        } catch (_: Throwable) {
+            null
+        }
     } else {
         null
     }
@@ -556,7 +553,13 @@ internal fun getPreloadedBytesFromMemory(key: String): ByteArray? {
 internal fun getPreloadedTextFromMemory(key: String): String? {
     for (candidate in expandPreloadedResourceLookupKeys(key)) {
         preloadedTextsByKey[candidate]?.let { return it }
-        preloadedBytesByKey[candidate]?.let { return runCatching { it.decodeToString() }.getOrNull() }
+        preloadedBytesByKey[candidate]?.let { bytes ->
+            return try {
+                bytes.decodeToString()
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
     return null
 }
@@ -600,7 +603,11 @@ internal fun createLazyBrowserCanvasImageBuffer(
             if (!lazyBytesLoaded) {
                 lazyBytesLoaded = true
                 val expectedSize = outW * outH * 4
-                val raw = runCatching { readRgbaPixelsFn() }.getOrNull()
+                val raw = try {
+                    readRgbaPixelsFn()
+                } catch (_: Throwable) {
+                    null
+                }
                 val loadedBytes = if (raw != null && raw.size == expectedSize) {
                     raw
                 } else if (raw != null) {
@@ -1103,93 +1110,7 @@ fun WebBrowserDomBridge.idbDatabaseResetAll() {
 }
 
 // ============================================================================
-// 3. Browser File System Access API, Fetch API, and WebSocket Bridge Helpers
-// ============================================================================
-
-private var fileSystemAccessSupportedFlag: Boolean = true
-private var browserFetchOverrideHook: (suspend (HttpRequest) -> HttpResponse?)? = null
-private var browserWebSocketFactoryOverrideHook: (() -> WebSocketNativeImpl?)? = null
-
-/**
- * Indicates whether the browser File System Access API (`window.showOpenFilePicker`,
- * `window.showSaveFilePicker`, `window.showDirectoryPicker`) is supported.
- */
-var WebBrowserDomBridge.isFileSystemAccessSupported: Boolean
-    get() = fileSystemAccessSupportedFlag
-    set(value) {
-        fileSystemAccessSupportedFlag = value
-    }
-
-/**
- * Optional override hook for browser `window.fetch()` execution in [WebHttpClientNativeImpl].
- */
-var WebBrowserDomBridge.browserFetchHook: (suspend (HttpRequest) -> HttpResponse?)?
-    get() = browserFetchOverrideHook
-    set(value) {
-        browserFetchOverrideHook = value
-    }
-
-/**
- * Optional override factory for browser `window.WebSocket` creation in [WebWebSocketNativeImpl].
- */
-var WebBrowserDomBridge.browserWebSocketFactoryHook: (() -> WebSocketNativeImpl?)?
-    get() = browserWebSocketFactoryOverrideHook
-    set(value) {
-        browserWebSocketFactoryOverrideHook = value
-    }
-
-/**
- * Executes an asynchronous HTTP request via [browserFetchHook] or browser `fetch()` / `XMLHttpRequest`
- * when running in a live browser DOM environment, returning `null` in headless tests so
- * [WebHttpClientNativeImpl] can delegate to [com.nexustools.genericui.nativeimpl.net.DefaultHttpClientNativeImpl].
- */
-suspend fun WebBrowserDomBridge.fetchHttp(request: HttpRequest): HttpResponse? {
-    browserFetchOverrideHook?.let { hook ->
-        hook.invoke(request)?.let { return it }
-    }
-    if (!isBrowserEnvironment) {
-        return null
-    }
-    val contentType = request.headers.entries
-        .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
-        ?.value
-    return suspendCoroutine { cont ->
-        sendHttpRequest(
-            url = request.url,
-            method = request.method.name,
-            contentType = contentType,
-            body = request.bodyText,
-            onSuccess = { responseText ->
-                val bytes = responseText.encodeToByteArray()
-                cont.resume(
-                    HttpResponse(
-                        statusCode = 200,
-                        statusText = "OK",
-                        headers = mapOf(
-                            "Content-Type" to (contentType ?: "application/json"),
-                            "Content-Length" to bytes.size.toString()
-                        ),
-                        bodyBytes = bytes,
-                        url = request.url
-                    )
-                )
-            },
-            onError = { errorMsg ->
-                cont.resume(
-                    HttpResponse(
-                        statusCode = 502,
-                        statusText = errorMsg,
-                        bodyBytes = ByteArray(0),
-                        url = request.url
-                    )
-                )
-            }
-        )
-    }
-}
-
-// ============================================================================
-// 4. Modal Focus Trap & Android-Style Overscroll Stretch Helpers
+// 3. Modal Focus Trap & Android-Style Overscroll Stretch Helpers
 // ============================================================================
 
 private val activeFocusTrapModals = ArrayList<WebDomElement>()

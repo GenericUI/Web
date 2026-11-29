@@ -252,7 +252,16 @@ object WebStyleSheetManager {
         return buildString {
             for (rule in rules) {
                 if (!rule.matchesBackend(BackendTarget.Web)) continue
-                if (rule.declarations.isEmpty()) continue
+                val declarations: Map<String, String> = if (rule.declarations.isNotEmpty()) {
+                    rule.declarations
+                } else {
+                    val compiled = rule.compiledStyle ?: continue
+                    val translated = com.nexustools.genericui.web.style.WebCssStyleTranslator.toInlineCssDeclarations(compiled)
+                    if (translated.isEmpty()) continue
+                    translated.mapValues { (_, pair) ->
+                        if (pair.second) "${pair.first} !important" else pair.first
+                    }
+                }
                 val selector = escapeNamespaceSelectorColons(rule.selector)
                 val minW = rule.mediaMinWidthPx
                 val maxW = rule.mediaMaxWidthPx
@@ -268,7 +277,7 @@ object WebStyleSheetManager {
                 }
                 append(selector)
                 append(" { ")
-                for ((prop, rawVal) in rule.declarations) {
+                for ((prop, rawVal) in declarations) {
                     append(prop)
                     append(": ")
                     append(rawVal)

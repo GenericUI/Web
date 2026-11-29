@@ -13,6 +13,7 @@ import com.nexustools.genericui.res.DataUrlCodec
 import com.nexustools.genericui.style.color.ImageTintMode
 import com.nexustools.genericui.style.color.RgbaColor
 import com.nexustools.genericui.style.css.CssFilter
+import com.nexustools.genericui.web.style.WebCssValueSerializer
 import kotlinx.coroutines.Job
 
 /**
@@ -257,7 +258,7 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
             ImageTintMode.MONOCOLOR_AUTO_THEME -> {
                 val isDark = Application.current?.getResolvedTheme() == ThemeMode.DARK
                 val autoFilterCss = if (isDark) "brightness(0) invert(1)" else "brightness(0)"
-                nativeWidget.style["filter"] = explicitFilter?.toCssString() ?: autoFilterCss
+                nativeWidget.style["filter"] = explicitFilter?.let(WebCssValueSerializer::serializeFilter) ?: autoFilterCss
                 nativeWidget.setAttribute("data-genericui-tint-mode", tintMode.name)
                 tintColor?.let { nativeWidget.setAttribute("data-genericui-tint-color", it.toHex()) }
                     ?: nativeWidget.removeAttribute("data-genericui-tint-color")
@@ -267,14 +268,14 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
                 tintColor?.let { nativeWidget.setAttribute("data-genericui-tint-color", it.toHex()) }
                     ?: nativeWidget.removeAttribute("data-genericui-tint-color")
                 if (explicitFilter != null) {
-                    nativeWidget.style["filter"] = explicitFilter.toCssString()
+                    nativeWidget.style["filter"] = WebCssValueSerializer.serializeFilter(explicitFilter)
                 }
             }
             ImageTintMode.NONE -> {
                 nativeWidget.removeAttribute("data-genericui-tint-mode")
                 nativeWidget.removeAttribute("data-genericui-tint-color")
                 if (explicitFilter != null) {
-                    nativeWidget.style["filter"] = explicitFilter.toCssString()
+                    nativeWidget.style["filter"] = WebCssValueSerializer.serializeFilter(explicitFilter)
                 } else {
                     nativeWidget.style.remove("filter")
                 }

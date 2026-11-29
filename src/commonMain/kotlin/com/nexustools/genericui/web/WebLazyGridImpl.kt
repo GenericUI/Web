@@ -1,6 +1,7 @@
 package com.nexustools.genericui.web
 
 import com.nexustools.genericui.core.NativeImpl
+import com.nexustools.genericui.enums.bootstrap.OverflowBehavior
 import com.nexustools.genericui.nativeimpl.lazy.LazyGridNativeImpl
 import com.nexustools.genericui.style.css.ComponentStyle
 import com.nexustools.genericui.style.css.ComputedStyle
@@ -168,6 +169,10 @@ class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-g
 
     override fun applyComputedStyle(style: ComputedStyle) {
         super<WebBaseContainerNativeImpl>.applyComputedStyle(style)
+        ensureScrollContainerStyles()
+    }
+
+    override fun syncOverflowPolicy(overflowX: OverflowBehavior, overflowY: OverflowBehavior) {
         ensureScrollContainerStyles()
     }
 
