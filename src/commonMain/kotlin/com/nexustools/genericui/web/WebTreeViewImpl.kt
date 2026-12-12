@@ -63,6 +63,7 @@ class WebTreeViewImpl : WebBaseNativeImpl("genericui:treeview", "tree-view"), Tr
     }
 
     private val mountedRowElements = linkedMapOf<Int, WebDomElement>()
+    private var lastAutoExpandedRangeKey: Long = -1L
 
     val mountedRowIndices: Set<Int>
         get() = mountedRowElements.keys.toSet()
@@ -258,10 +259,6 @@ class WebTreeViewImpl : WebBaseNativeImpl("genericui:treeview", "tree-view"), Tr
                 dom.classList.remove("active")
             }
         }
-        val matched = flattenedVisibleRows.firstOrNull { it.node.id == nodeId }?.node
-        if (matched != null) {
-            onNodeSelectedListener?.invoke(matched)
-        }
     }
 
     override fun setOnNodeSelected(listener: ((TreeNode<*>) -> Unit)?) {
@@ -396,10 +393,12 @@ class WebTreeViewImpl : WebBaseNativeImpl("genericui:treeview", "tree-view"), Tr
                     topSpacer.style["height"] = "${leadingPx}px"
                     bottomSpacer.style["height"] = "${trailingPx}px"
                 }
-                val liveViewportHeight = WebBrowserDomBridge.getClientHeight(nativeWidget, 0)
+                val liveViewportHeight = WebBrowserDomBridge.getClientHeight(nativeWidget, 0).coerceAtMost(2400)
                 val effectiveRowHeight = if (measuredAvgRowHeightPx > 1f) measuredAvgRowHeightPx.roundToInt() else rowHeightPx
                 val currentMountedSpanPx = (clampedLast - clampedFirst + 1).coerceAtLeast(0) * effectiveRowHeight
-                if (liveViewportHeight > currentMountedSpanPx && clampedLast < totalRows - 1) {
+                val rangeKey = (clampedFirst.toLong() shl 32) or (clampedLast.toLong() and 0xFFFF_FFFFL)
+                if (liveViewportHeight > currentMountedSpanPx && clampedLast < totalRows - 1 && rangeKey != lastAutoExpandedRangeKey) {
+                    lastAutoExpandedRangeKey = rangeKey
                     val rawScrollOffset = nativeWidget.scrollTop.coerceAtLeast(0.0).toFloat()
                     dispatchViewportScroll(rawScrollOffset, liveViewportHeight.toFloat())
                 }

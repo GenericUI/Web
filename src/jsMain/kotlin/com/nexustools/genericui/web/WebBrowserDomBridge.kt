@@ -107,7 +107,8 @@ actual object WebBrowserDomBridge {
         val rawTag = (el.tagName as? String)?.lowercase() ?: return false
         if (rawTag == "textarea" || rawTag == "select") return true
         if (rawTag == "input") {
-            val rawType = ((el.getAttribute?.invoke("type") as? String) ?: (el.type as? String) ?: "text").lowercase()
+            val attrType = js("(typeof el.getAttribute === 'function' ? el.getAttribute('type') : null)") as? String
+            val rawType = (attrType ?: (el.type as? String) ?: "text").lowercase()
             return rawType != "button" &&
                 rawType != "checkbox" &&
                 rawType != "radio" &&
@@ -191,6 +192,12 @@ actual object WebBrowserDomBridge {
             }
         })
         peer.addEventListener("focus", { _: dynamic ->
+            if (findEnclosingWebBaseNativeImpl(model)?.isEffectivelyFocusableInDom() == false) {
+                if (js("typeof peer.blur === 'function'") as Boolean) {
+                    peer.blur()
+                }
+                return@addEventListener
+            }
             if (isEditableDomTarget(peer)) {
                 com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = true
             }
@@ -751,31 +758,57 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun setDocumentTheme(theme: String) {
+        val resolved = recordDocumentThemeState(theme)
         if (!isBrowserEnvironment) return
         val doc: dynamic = js("document")
-        doc.documentElement?.setAttribute("data-bs-theme", theme)
+        val root: dynamic = doc.documentElement ?: return
+        root.setAttribute("data-bs-theme", resolved)
+        if (root.style != null) {
+            root.style.colorScheme = resolved
+        }
+        if (root.classList != null) {
+            root.classList.toggle("bs-theme-dark", resolved == "dark")
+            root.classList.toggle("bs-theme-light", resolved == "light")
+        }
     }
 
     actual fun syncBootstrapTheme(themeCssValue: String) {
-        if (!isBrowserEnvironment) return
-        val doc: dynamic = js("document")
-        doc.documentElement?.setAttribute("data-bs-theme", themeCssValue)
+        setDocumentTheme(themeCssValue)
     }
 
-    actual fun addStyleSheetLink(id: String, href: String) {
-        if (!isBrowserEnvironment) return
-        val doc: dynamic = js("document")
-        val head: dynamic = doc.head ?: return
+    private fun stripLinkPath(rawHref: String): String {
+        val noQuery = rawHref.trim().substringBefore('?').substringBefore('#')
+        val withoutOrigin = if (noQuery.startsWith("http://", ignoreCase = true) || noQuery.startsWith("https://", ignoreCase = true)) {
+            val schemeEnd = noQuery.indexOf("://") + 3
+            val pathStart = noQuery.indexOf('/', schemeEnd)
+            if (pathStart >= 0) noQuery.substring(pathStart) else ""
+        } else {
+            noQuery
+        }
+        return withoutOrigin.replace('\\', '/').removePrefix("./").trimStart('/')
+    }
+
+    private fun styleLinkPathsMatch(candHref: String, targetHref: String): Boolean {
+        if (candHref == targetHref) return true
+        val candPath = stripLinkPath(candHref)
+        val targetPath = stripLinkPath(targetHref)
+        if (candPath.isEmpty() || targetPath.isEmpty()) return false
+        if (candPath == targetPath) return true
+        if ('/' in targetPath) {
+            return candPath.endsWith("/$targetPath") || targetPath.endsWith("/$candPath")
+        }
+        return candPath.substringAfterLast('/') == targetPath
+    }
+
+    private fun resolveOrCreateStyleSheetLink(doc: dynamic, head: dynamic, id: String, href: String): Pair<dynamic, Boolean> {
         var link: dynamic = doc.getElementById(id)
         if (link == null) {
-            val normalizedTarget = href.substringBefore('?').substringBefore('#').substringAfterLast('/')
             val existingLinks: dynamic = head.querySelectorAll("link[rel='stylesheet']")
             val len = (existingLinks?.length as? Number)?.toInt() ?: 0
             for (i in 0 until len) {
                 val candidate: dynamic = existingLinks.item(i)
                 val candHref = (candidate?.getAttribute("href") as? String).orEmpty()
-                val normalizedCand = candHref.substringBefore('?').substringBefore('#').substringAfterLast('/')
-                if (candHref == href || (normalizedTarget.isNotEmpty() && normalizedCand == normalizedTarget)) {
+                if (styleLinkPathsMatch(candHref, href)) {
                     link = candidate
                     val existingId = (link.id as? String).orEmpty()
                     if (existingId.isEmpty()) {
@@ -790,14 +823,80 @@ actual object WebBrowserDomBridge {
             link.id = id
             link.setAttribute("rel", "stylesheet")
             link.setAttribute("href", href)
-            head.appendChild(link)
+            return Pair(link, true)
         } else {
             val existingHref = (link.getAttribute("href") as? String).orEmpty()
-            val normalizedExisting = existingHref.substringBefore('?').substringBefore('#').substringAfterLast('/')
-            val normalizedNew = href.substringBefore('?').substringBefore('#').substringAfterLast('/')
-            if (existingHref.isEmpty() || normalizedExisting != normalizedNew || ('?' in href && '?' !in existingHref)) {
+            if (existingHref.isEmpty() || !styleLinkPathsMatch(existingHref, href) || ('?' in href && '?' !in existingHref)) {
                 link.setAttribute("href", href)
             }
+            return Pair(link, false)
+        }
+    }
+
+    private fun findFirstThemeOrAppStyleAnchor(doc: dynamic, head: dynamic, selfLink: dynamic): dynamic {
+        val children: dynamic = head.children ?: return null
+        val len = (children.length as? Number)?.toInt() ?: 0
+        for (i in 0 until len) {
+            val child: dynamic = children.item(i) ?: continue
+            if (child === selfLink) continue
+            val cid = (child.id as? String).orEmpty()
+            val tag = (child.tagName as? String)?.lowercase().orEmpty()
+            if (cid == "genericui-build-theme-css" || cid == WebStyleSheetManager.RUNTIME_THEME_STYLE_ID) {
+                return child
+            }
+            if (tag == "link") {
+                val rel = (child.getAttribute("rel") as? String)?.lowercase().orEmpty()
+                if (rel == "stylesheet") {
+                    val chref = (child.getAttribute("href") as? String).orEmpty().trim()
+                    if (cid.startsWith("genericui-app-css") ||
+                        chref.startsWith("app/") ||
+                        chref.startsWith("./app/") ||
+                        chref.contains("/app/")
+                    ) {
+                        return child
+                    }
+                }
+            }
+        }
+        return doc.getElementById("genericui-build-theme-css")
+    }
+
+    actual fun addStyleSheetLink(id: String, href: String) {
+        if (!isBrowserEnvironment) return
+        val doc: dynamic = js("document")
+        val head: dynamic = doc.head ?: return
+        val (link, created) = resolveOrCreateStyleSheetLink(doc, head, id, href)
+        if (created) {
+            val runtimeThemeEl: dynamic = doc.getElementById(WebStyleSheetManager.RUNTIME_THEME_STYLE_ID)
+            if (runtimeThemeEl != null && runtimeThemeEl.parentNode === head) {
+                head.insertBefore(link, runtimeThemeEl)
+            } else {
+                head.appendChild(link)
+            }
+        }
+    }
+
+    actual fun addStyleSheetLinkBeforeThemeAndApp(id: String, href: String) {
+        if (!isBrowserEnvironment) return
+        val doc: dynamic = js("document")
+        val head: dynamic = doc.head ?: return
+        val (link, _) = resolveOrCreateStyleSheetLink(doc, head, id, href)
+        val anchor: dynamic = findFirstThemeOrAppStyleAnchor(doc, head, link)
+        if (anchor != null && anchor.parentNode === head) {
+            val children: dynamic = head.children
+            val len = (children?.length as? Number)?.toInt() ?: 0
+            var linkIdx = -1
+            var anchorIdx = -1
+            for (i in 0 until len) {
+                val item: dynamic = children.item(i)
+                if (item === link) linkIdx = i
+                if (item === anchor) anchorIdx = i
+            }
+            if (linkIdx < 0 || (anchorIdx >= 0 && linkIdx > anchorIdx)) {
+                head.insertBefore(link, anchor)
+            }
+        } else if (link.parentNode !== head) {
+            head.appendChild(link)
         }
     }
 
@@ -895,6 +994,58 @@ actual object WebBrowserDomBridge {
         val vv: dynamic = win.visualViewport
         if (vv != null && js("typeof vv.addEventListener === 'function'") as Boolean) {
             vv.addEventListener("resize", { notify() })
+        }
+    }
+
+    actual fun observeElementLayoutSize(
+        element: WebDomElement,
+        onSizeChanged: ((widthPx: Int, heightPx: Int) -> Unit)?
+    ) {
+        if (!isBrowserEnvironment) return
+        val peer: dynamic = element.browserPeer ?: return
+        try {
+            val prevObserver: dynamic = peer.__genericUiResizeObserver
+            if (prevObserver != null && js("typeof prevObserver.disconnect === 'function'") as Boolean) {
+                prevObserver.disconnect()
+                peer.__genericUiResizeObserver = null
+            }
+            if (onSizeChanged == null) {
+                peer.__genericUiLayoutSizeCb = null
+                return
+            }
+            peer.__genericUiLayoutSizeCb = onSizeChanged
+            val emitCurrent = {
+                val w = (peer.clientWidth as? Number)?.toInt() ?: 0
+                val h = (peer.clientHeight as? Number)?.toInt() ?: 0
+                element.clientWidth = w
+                element.clientHeight = h
+                onSizeChanged(w, h)
+            }
+            if (js("typeof ResizeObserver === 'function'") as Boolean) {
+                val observer = js(
+                    "new ResizeObserver(function(entries) { " +
+                        "var cb = peer.__genericUiLayoutSizeCb; " +
+                        "if (typeof cb !== 'function') return; " +
+                        "var w = peer.clientWidth | 0; " +
+                        "var h = peer.clientHeight | 0; " +
+                        "if (entries && entries.length > 0 && entries[0].contentRect) { " +
+                        "  var cr = entries[0].contentRect; " +
+                        "  if (cr.width > 0) w = Math.round(cr.width); " +
+                        "  if (cr.height > 0) h = Math.round(cr.height); " +
+                        "} " +
+                        "cb(w, h); " +
+                        "})"
+                )
+                observer.observe(peer)
+                peer.__genericUiResizeObserver = observer
+            }
+            schedulePostLayoutPass {
+                if (peer.__genericUiLayoutSizeCb === onSizeChanged) {
+                    emitCurrent()
+                }
+            }
+        } catch (_: Throwable) {
+            // Ignore ResizeObserver unsupported errors
         }
     }
 
@@ -1505,6 +1656,66 @@ actual object WebBrowserDomBridge {
         return null
     }
 
+    actual fun getPreloadedResourceUrl(key: String): String? {
+        val entry: dynamic = findJsPreloadedEntry(key)
+        if (entry != null) {
+            val imgSrc = (entry.imageElement?.src as? String)?.takeIf { it.isNotBlank() }
+            if (imgSrc != null) return imgSrc
+            val url = (entry.url as? String)?.takeIf { it.isNotBlank() }
+            if (url != null) return url
+            val relUrl = (entry.relativeUrl as? String)?.takeIf { it.isNotBlank() }
+            if (relUrl != null) return relUrl
+            val dataUrl = (entry.dataUrl as? String)?.takeIf { it.isNotBlank() }
+            if (dataUrl != null) return dataUrl
+        }
+        return getPreloadedUrlFromMemory(key)
+    }
+
+    actual fun getPreloadedImageUrl(key: String): String? {
+        val entry: dynamic = findJsPreloadedEntry(key)
+        if (entry != null) {
+            val kind = (entry.kind as? String).orEmpty()
+            val mime = (entry.mimeType as? String).orEmpty()
+            if (kind == "image" || mime.startsWith("image/", ignoreCase = true) || entry.imageElement != null) {
+                val imgSrc = (entry.imageElement?.src as? String)?.takeIf { it.isNotBlank() }
+                if (imgSrc != null) return imgSrc
+                val url = (entry.url as? String)?.takeIf { it.isNotBlank() }
+                if (url != null) return url
+                val relUrl = (entry.relativeUrl as? String)?.takeIf { it.isNotBlank() }
+                if (relUrl != null) return relUrl
+                val dataUrl = (entry.dataUrl as? String)?.takeIf { it.isNotBlank() }
+                if (dataUrl != null) return dataUrl
+            }
+        }
+        return getPreloadedImageUrlFromMemory(key)
+    }
+
+    actual fun isPreloadedImageReady(key: String): Boolean {
+        val entry: dynamic = findJsPreloadedEntry(key)
+        if (entry != null) {
+            if ((entry.loaded as? Boolean) == true) return true
+            val img: dynamic = entry.imageElement
+            if (img != null && (img.complete as? Boolean) == true) return true
+            val dataUrl = entry.dataUrl as? String
+            if (!dataUrl.isNullOrBlank() && dataUrl.startsWith("data:image/", ignoreCase = true)) return true
+        }
+        return isPreloadedImageReadyFromMemory(key)
+    }
+
+    actual fun getPreloadedImageDimensions(key: String): Pair<Int, Int>? {
+        val entry: dynamic = findJsPreloadedEntry(key)
+        if (entry != null) {
+            val w = (entry.naturalWidth as? Number)?.toInt()
+                ?: (entry.imageElement?.naturalWidth as? Number)?.toInt()
+                ?: 0
+            val h = (entry.naturalHeight as? Number)?.toInt()
+                ?: (entry.imageElement?.naturalHeight as? Number)?.toInt()
+                ?: 0
+            if (w > 0 && h > 0) return w to h
+        }
+        return getPreloadedImageDimensionsFromMemory(key)
+    }
+
     actual fun getPreloadedResourceDataUrl(key: String): String? {
         getPreloadedDataUrlFromMemory(key)?.let { return it }
         val entry: dynamic = findJsPreloadedEntry(key) ?: return null
@@ -1584,8 +1795,51 @@ actual object WebBrowserDomBridge {
                 img.src = dataUrl
                 record.imageElement = img
             }
-            for (candidate in expandPreloadedResourceLookupKeys(key)) {
+            val (scopedKeys, unscopedKeys) = expandPreloadedResourceRegistrationKeys(key)
+            for (candidate in scopedKeys) {
                 store[candidate] = record
+            }
+            for (candidate in unscopedKeys) {
+                if (store[candidate] == null || store[candidate] === undefined) {
+                    store[candidate] = record
+                }
+            }
+        } catch (_: Throwable) {
+            // Ignore JS store write errors
+        }
+    }
+
+    actual fun registerPreloadedResourceUrl(
+        key: String,
+        url: String,
+        mimeType: String,
+        kind: String,
+        loaded: Boolean,
+        naturalWidth: Int,
+        naturalHeight: Int
+    ) {
+        registerPreloadedResourceUrlInMemory(key, url, mimeType, kind, loaded, naturalWidth, naturalHeight)
+        try {
+            val store: dynamic = ensureJsPreloadedStore() ?: return
+            val record: dynamic = js("({})")
+            record.kind = kind
+            record.id = key
+            record.name = key.substringAfterLast('/').substringBeforeLast('.')
+            record.path = key
+            record.url = url
+            record.relativeUrl = url
+            record.mimeType = mimeType.trim().ifEmpty { DataUrlCodec.guessMimeType(key) }
+            record.loaded = loaded
+            record.naturalWidth = naturalWidth
+            record.naturalHeight = naturalHeight
+            val (scopedKeys, unscopedKeys) = expandPreloadedResourceRegistrationKeys(key)
+            for (candidate in scopedKeys) {
+                store[candidate] = record
+            }
+            for (candidate in unscopedKeys) {
+                if (store[candidate] == null || store[candidate] === undefined) {
+                    store[candidate] = record
+                }
             }
         } catch (_: Throwable) {
             // Ignore JS store write errors
@@ -1604,6 +1858,68 @@ actual object WebBrowserDomBridge {
         } catch (_: Throwable) {
             // Ignore JS store clear errors
         }
+    }
+
+    private fun readNodeResourceRootEnv(): String? {
+        val value = js(
+            "(function() { " +
+                "var g = typeof globalThis !== 'undefined' ? globalThis : null; " +
+                "var env = g && g.process && g.process.env ? g.process.env : null; " +
+                "var root = env ? env.GENERICUI_WEB_RESOURCE_ROOT : null; " +
+                "return (typeof root === 'string' && root.trim().length > 0) ? root.trim() : null; " +
+                "})()"
+        ) as? String
+        return value?.takeIf { it.isNotBlank() }
+    }
+
+    private fun readNodeStagedFileUint8Array(rootDir: String, relCandidate: String): dynamic {
+        return js(
+            """
+            (function(root, candidate) {
+                var g = typeof globalThis !== 'undefined' ? globalThis : null;
+                var proc = g && g.process ? g.process : null;
+                var fs = null;
+                var path = null;
+                if (proc && typeof proc.getBuiltinModule === 'function') {
+                    try { fs = proc.getBuiltinModule('node:fs') || proc.getBuiltinModule('fs'); } catch (_e) {}
+                    try { path = proc.getBuiltinModule('node:path') || proc.getBuiltinModule('path'); } catch (_e) {}
+                }
+                if (!fs || !path) {
+                    var reqFn = (g && typeof g['require'] === 'function')
+                        ? g['require']
+                        : (proc && proc.mainModule && typeof proc.mainModule['require'] === 'function'
+                            ? proc.mainModule['require'].bind(proc.mainModule)
+                            : null);
+                    if (reqFn) {
+                        if (!fs) { try { fs = reqFn('node:fs') || reqFn('fs'); } catch (_e) {} }
+                        if (!path) { try { path = reqFn('node:path') || reqFn('path'); } catch (_e) {} }
+                    }
+                }
+                if (!fs || !path) return null;
+                var rootAbs = path.resolve(root);
+                var targetAbs = path.resolve(rootAbs, candidate);
+                var rootPrefix = rootAbs.endsWith(path.sep) ? rootAbs : (rootAbs + path.sep);
+                if (targetAbs !== rootAbs && !targetAbs.startsWith(rootPrefix)) return null;
+                if (!fs.existsSync(targetAbs)) return null;
+                var st = fs.statSync(targetAbs);
+                if (!st || typeof st.isFile !== 'function' || !st.isFile()) return null;
+                return fs.readFileSync(targetAbs);
+            })(rootDir, relCandidate)
+            """
+        )
+    }
+
+    actual internal fun readNodeStagedResourceBytes(relativePath: String): ByteArray? {
+        if (isBrowserEnvironment || relativePath.isBlank()) return null
+        val candidates = expandNodeStagedResourceCandidatePaths(relativePath)
+        if (candidates.isEmpty()) return null
+        val rootDir = readNodeResourceRootEnv() ?: return null
+        for (candidate in candidates) {
+            val raw: dynamic = readNodeStagedFileUint8Array(rootDir, candidate) ?: continue
+            val len = (raw.length as? Number)?.toInt() ?: (raw.byteLength as? Number)?.toInt() ?: continue
+            return ByteArray(len) { idx -> ((raw[idx] as Number).toInt() and 0xFF).toByte() }
+        }
+        return null
     }
 
     actual fun surfacePeerToDataUrl(peer: Any?, mimeType: String): String? {
@@ -1703,13 +2019,17 @@ actual object WebBrowserDomBridge {
             if (record == null) return null
 
             var img: dynamic = record.imageElement
-            if ((img == null || (img.complete as? Boolean) != true || (((img.naturalWidth as? Number)?.toInt() ?: 0) <= 0)) &&
-                (record.dataUrl as? String)?.startsWith("data:image/") == true &&
+            val fallbackImgSrc = (record.dataUrl as? String)?.takeIf { it.startsWith("data:image/") }
+                ?: (record.url as? String)?.takeIf {
+                    (record.kind as? String) == "image" || (record.mimeType as? String)?.startsWith("image/", ignoreCase = true) == true
+                }
+            if ((img == null || (img.complete as? Boolean) != true) &&
+                fallbackImgSrc != null &&
                 (js("typeof Image === 'function'") as Boolean)
             ) {
                 val createdImg: dynamic = js("new Image()")
                 createdImg.decoding = "async"
-                createdImg.src = record.dataUrl
+                createdImg.src = fallbackImgSrc
                 record.imageElement = createdImg
                 img = createdImg
             }
@@ -1856,275 +2176,13 @@ actual object WebBrowserDomBridge {
         }
     }
 
-    actual fun attachMediaElementListeners(element: WebDomElement) {
-        if (!isBrowserEnvironment) return
-        val peer: dynamic = element.browserPeer ?: return
-        try {
-            if ((peer.__genericUiMediaAttached as? Boolean) == true) return
-            peer.__genericUiMediaAttached = true
-            peer.addEventListener("play", { _: dynamic ->
-                element.dispatchFromBrowser("play", null)
-            })
-            peer.addEventListener("playing", { _: dynamic ->
-                element.dispatchFromBrowser("playing", null)
-            })
-            peer.addEventListener("pause", { _: dynamic ->
-                element.dispatchFromBrowser("pause", null)
-            })
-            peer.addEventListener("ended", { _: dynamic ->
-                element.dispatchFromBrowser("ended", null)
-            })
-            peer.addEventListener("waiting", { _: dynamic ->
-                element.dispatchFromBrowser("waiting", null)
-            })
-            val syncBufferedRanges = { dispatchProgress: Boolean ->
-                val buffered: dynamic = peer.buffered
-                val len = (buffered?.length as? Number)?.toInt() ?: 0
-                if (len > 0) {
-                    val rangesBuilder = StringBuilder()
-                    var maxEnd = 0.0
-                    for (i in 0 until len) {
-                        val startSec = ((buffered.start(i) as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0)
-                        val endSec = ((buffered.end(i) as? Number)?.toDouble() ?: 0.0).coerceAtLeast(startSec)
-                        if (!startSec.isNaN() && !endSec.isNaN() && endSec > startSec) {
-                            if (rangesBuilder.isNotEmpty()) rangesBuilder.append(',')
-                            rangesBuilder.append(startSec).append('-').append(endSec)
-                            if (endSec > maxEnd) maxEnd = endSec
-                        }
-                    }
-                    val rangesStr = rangesBuilder.toString()
-                    if (rangesStr.isNotEmpty()) {
-                        element.setAttribute("data-buffered-ranges", rangesStr)
-                        element.setAttribute("data-buffered-time", maxEnd.toString())
-                    }
-                    if (dispatchProgress && !maxEnd.isNaN() && maxEnd >= 0.0) {
-                        element.dispatchFromBrowser("progress", maxEnd)
-                    }
-                }
-            }
-            peer.addEventListener("canplay", { _: dynamic ->
-                syncBufferedRanges(false)
-                element.dispatchFromBrowser("canplay", null)
-            })
-            peer.addEventListener("loadeddata", { _: dynamic ->
-                syncBufferedRanges(false)
-                element.dispatchFromBrowser("loadeddata", null)
-            })
-            peer.addEventListener("seeked", { _: dynamic ->
-                syncBufferedRanges(false)
-                element.dispatchFromBrowser("seeked", null)
-            })
-            peer.addEventListener("timeupdate", { _: dynamic ->
-                syncBufferedRanges(false)
-                val ct = (peer.currentTime as? Number)?.toDouble() ?: 0.0
-                if (!ct.isNaN() && ct >= 0.0) {
-                    element.setAttribute("data-current-time", ct.toString())
-                    element.dispatchFromBrowser("timeupdate", ct)
-                }
-            })
-            val syncDuration = {
-                val dur = (peer.duration as? Number)?.toDouble() ?: 0.0
-                if (!dur.isNaN() && dur.isFinite() && dur > 0.0) {
-                    element.setAttribute("data-duration", dur.toString())
-                    element.dispatchFromBrowser("durationchange", dur)
-                }
-            }
-            peer.addEventListener("durationchange", { _: dynamic -> syncDuration() })
-            peer.addEventListener("loadedmetadata", { _: dynamic ->
-                syncDuration()
-                syncBufferedRanges(false)
-                element.dispatchFromBrowser("loadedmetadata", null)
-            })
-            peer.addEventListener("progress", { _: dynamic ->
-                syncBufferedRanges(true)
-            })
-            peer.addEventListener("error", { _: dynamic ->
-                val errCode = (peer.error?.code as? Number)?.toInt()
-                val errMsg = (peer.error?.message as? String)?.takeIf { it.isNotBlank() }
-                    ?: if (errCode != null) "MediaError code $errCode" else "Media playback error"
-                element.dispatchFromBrowser("error", errMsg)
-            })
-        } catch (_: Throwable) {
-            // Ignore media listener registration errors
-        }
-    }
+    actual fun unwrapBrowserElement(element: WebDomElement): Any? = element.browserPeer
 
-    actual fun mediaCanPlayType(element: WebDomElement, mimeType: String): Boolean {
-        if (!isBrowserEnvironment) return false
-        return try {
-            val tag = if (element.tagName.equals("audio", ignoreCase = true)) "audio" else "video"
-            val peer: dynamic = element.browserPeer
-                ?: js("typeof document !== 'undefined' ? document.createElement(tag) : null")
-            if (peer != null && js("typeof peer.canPlayType === 'function'") as Boolean) {
-                val res = (peer.canPlayType(mimeType) as? String)?.trim()?.lowercase().orEmpty()
-                res == "probably" || res == "maybe"
-            } else {
-                false
-            }
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    actual fun <T> withBrowserPeer(element: WebDomElement, block: (Any?) -> T): T =
+        block(element.browserPeer)
 
-    actual fun mediaLoad(element: WebDomElement, seekOffsetSeconds: Double): Boolean {
-        element.removeAttribute("data-last-seek-sec")
-        val preloadAttr = element.getAttribute("preload")?.trim()?.lowercase()
-        if (preloadAttr != "none") {
-            element.setAttribute("preload", preloadAttr ?: "auto")
-        }
-        if (!isBrowserEnvironment) return false
-        val peer: dynamic = element.browserPeer ?: return false
-        return try {
-            val peerPreload = ((peer.getAttribute?.invoke("preload") as? String) ?: (peer.preload as? String)).orEmpty().trim().lowercase()
-            if (peerPreload != "none") {
-                peer.preload = "auto"
-            }
-            if (js("typeof peer.load === 'function'") as Boolean) {
-                peer.load()
-            }
-            val isVideo = element.tagName.equals("video", ignoreCase = true) ||
-                ((peer.tagName as? String)?.equals("video", ignoreCase = true) == true)
-            val rawSrc = ((peer.getAttribute?.invoke("src") as? String) ?: (peer.src as? String) ?: element.getAttribute("src")).orEmpty()
-            val isTranscodeSrc = rawSrc.contains("mode=transcode", ignoreCase = true) ||
-                rawSrc.contains("/v1/transcode/", ignoreCase = true) ||
-                Regex("(?:\\?|&)(?:start|start_seconds|tv|ta|tc)=", RegexOption.IGNORE_CASE).containsMatchIn(rawSrc)
-            val applySeek = {
-                try {
-                    if (seekOffsetSeconds > 0.0) {
-                        peer.currentTime = seekOffsetSeconds
-                    } else if (isVideo && !isTranscodeSrc && (peer.paused as? Boolean) != false && peerPreload != "none") {
-                        peer.currentTime = 0.001
-                    }
-                } catch (_: Throwable) {
-                    // Ignore seek before metadata ready
-                }
-            }
-            val readyState = (peer.readyState as? Number)?.toInt() ?: 0
-            if (readyState >= 1) {
-                applySeek()
-            } else {
-                var applied = false
-                var listener: dynamic = null
-                listener = { _: dynamic ->
-                    if (!applied) {
-                        applied = true
-                        peer.removeEventListener("loadedmetadata", listener)
-                        applySeek()
-                    }
-                }
-                peer.addEventListener("loadedmetadata", listener)
-            }
-            true
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    actual fun mediaPlay(element: WebDomElement, onRejected: ((String) -> Unit)?): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer: dynamic = element.browserPeer ?: return false
-        return try {
-            if (js("typeof peer.play === 'function'") as Boolean) {
-                val promise: dynamic = peer.play()
-                if (promise != null && js("typeof promise.catch === 'function'") as Boolean) {
-                    promise.catch({ err: dynamic ->
-                        val errName = (err?.name as? String).orEmpty()
-                        val msg = (err?.message as? String) ?: err?.toString() ?: "Playback blocked"
-                        val isAbort = errName == "AbortError" ||
-                            msg.contains("AbortError", ignoreCase = true) ||
-                            msg.contains("interrupted by a call to pause", ignoreCase = true) ||
-                            msg.contains("interrupted by a new load request", ignoreCase = true)
-                        if (!isAbort) {
-                            onRejected?.invoke(msg)
-                        }
-                    })
-                }
-                true
-            } else {
-                false
-            }
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    actual fun mediaPause(element: WebDomElement): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer: dynamic = element.browserPeer ?: return false
-        return try {
-            if (js("typeof peer.pause === 'function'") as Boolean) {
-                peer.pause()
-                true
-            } else {
-                false
-            }
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    actual fun mediaSeekTo(element: WebDomElement, seconds: Double): Boolean {
-        val clamped = seconds.coerceAtLeast(0.0)
-        element.setAttribute("data-last-seek-sec", clamped.toString())
-        if (!isBrowserEnvironment) return false
-        val peer: dynamic = element.browserPeer ?: return false
-        return try {
-            val readyState = (peer.readyState as? Number)?.toInt() ?: 0
-            if (readyState >= 1) {
-                peer.currentTime = clamped
-            } else {
-                var applied = false
-                var listener: dynamic = null
-                listener = { _: dynamic ->
-                    if (!applied) {
-                        applied = true
-                        peer.removeEventListener("loadedmetadata", listener)
-                        try {
-                            peer.currentTime = clamped
-                        } catch (_: Throwable) {
-                            // Ignore deferred seek error
-                        }
-                    }
-                }
-                peer.addEventListener("loadedmetadata", listener)
-            }
-            true
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    actual fun mediaSetVolume(element: WebDomElement, volume: Float): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer: dynamic = element.browserPeer ?: return false
-        return try {
-            peer.volume = volume.coerceIn(0f, 1f).toDouble()
-            true
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    actual fun mediaSetMuted(element: WebDomElement, muted: Boolean): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer: dynamic = element.browserPeer ?: return false
-        return try {
-            peer.muted = muted
-            true
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    actual fun mediaSetPlaybackRate(element: WebDomElement, rate: Float): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer: dynamic = element.browserPeer ?: return false
-        return try {
-            peer.playbackRate = rate.coerceIn(0.25f, 4f).toDouble()
-            true
-        } catch (_: Throwable) {
-            false
-        }
+    actual fun dispatchBrowserElementEvent(element: WebDomElement, eventType: String, payload: Any?) {
+        element.dispatchFromBrowser(eventType, payload)
     }
 
     actual fun installModalFocusTrap(modalElement: WebDomElement) {
@@ -2159,6 +2217,7 @@ actual object WebBrowserDomBridge {
                     var list = [];
                     for (var j = 0; j < nodes.length; j++) {
                         var el = nodes[j];
+                        if (typeof el.closest === 'function' && el.closest('[inert]') !== null) continue;
                         var tabAttr = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : null;
                         if (tabAttr !== null && tabAttr !== undefined && tabAttr !== '') {
                             var parsedTab = parseInt(tabAttr, 10);
@@ -2544,7 +2603,6 @@ actual object WebBrowserDomBridge {
                     try {
                         var ro = new ResizeObserver(function() { sampleAndEmit(false); });
                         ro.observe(scrollEl);
-                        ro.observe(viewportEl);
                     } catch (_e) {}
                 }
             })(scrollPeer, viewportPeer, isHorizontal, dispatchMetrics)
@@ -2648,10 +2706,10 @@ actual object WebBrowserDomBridge {
         )
     }
 
-    actual fun setWebSplashStatus(statusText: String, type: BootstrapType) {
+    actual fun setSplashScreenStatus(statusText: String, type: BootstrapType) {
         val trimmed = statusText.trim().ifEmpty { WebSplashConfig.STATUS_INITIALIZING }
-        lastWebSplashStatus = trimmed
-        lastWebSplashStatusType = type
+        lastSplashScreenStatus = trimmed
+        lastSplashScreenStatusType = type
         if (!isBrowserEnvironment) return
         try {
             val typeSuffix = type.cssSuffix
@@ -2674,10 +2732,10 @@ actual object WebBrowserDomBridge {
         }
     }
 
-    actual fun setWebSplashProgress(progressPercent: Int, type: BootstrapType) {
+    actual fun setSplashScreenProgress(progressPercent: Int, type: BootstrapType) {
         val clamped = progressPercent.coerceIn(0, 100)
-        lastWebSplashProgress = clamped
-        lastWebSplashProgressType = type
+        lastSplashScreenProgress = clamped
+        lastSplashScreenProgressType = type
         if (!isBrowserEnvironment) return
         try {
             val typeSuffix = type.cssSuffix
@@ -2696,15 +2754,15 @@ actual object WebBrowserDomBridge {
         }
     }
 
-    actual fun setWebSplashError(message: String, stackTrace: String?, title: String) {
+    actual fun setSplashScreenError(message: String, stackTrace: String?, title: String) {
         val resolvedTitle = title.trim().ifEmpty { WebSplashConfig.STATUS_ERROR }
-        lastWebSplashStatus = WebSplashConfig.STATUS_ERROR
-        lastWebSplashStatusType = BootstrapType.DANGER
-        lastWebSplashProgress = 100
-        lastWebSplashProgressType = BootstrapType.DANGER
-        lastWebSplashErrorMessage = message
-        lastWebSplashErrorStack = stackTrace
-        lastWebSplashErrorTitle = resolvedTitle
+        lastSplashScreenStatus = WebSplashConfig.STATUS_ERROR
+        lastSplashScreenStatusType = BootstrapType.DANGER
+        lastSplashScreenProgress = 100
+        lastSplashScreenProgressType = BootstrapType.DANGER
+        lastSplashScreenErrorMessage = message
+        lastSplashScreenErrorStack = stackTrace
+        lastSplashScreenErrorTitle = resolvedTitle
         if (!isBrowserEnvironment) return
         try {
             val resolvedStack = stackTrace ?: ""
@@ -2730,11 +2788,11 @@ actual object WebBrowserDomBridge {
         }
     }
 
-    actual fun finishWebSplash(fadeDurationMs: Int) {
-        lastWebSplashStatus = WebSplashConfig.STATUS_READY
-        lastWebSplashStatusType = BootstrapType.SUCCESS
-        lastWebSplashProgress = 100
-        isWebSplashFinished = true
+    actual fun finishSplashScreen(fadeDurationMs: Int) {
+        lastSplashScreenStatus = WebSplashConfig.STATUS_READY
+        lastSplashScreenStatusType = BootstrapType.SUCCESS
+        lastSplashScreenProgress = 100
+        isSplashScreenFinished = true
         if (!isBrowserEnvironment) return
         try {
             val dur = fadeDurationMs.coerceAtLeast(0)
@@ -2817,6 +2875,476 @@ actual object WebBrowserDomBridge {
             } catch (_: Throwable) {
                 // Ignore listener cleanup errors
             }
+        }
+    }
+
+    private var nextNotificationHandleId: Int = 1
+    private val activeNotificationInstances = LinkedHashMap<Int, dynamic>()
+
+    actual val hasNavigatorPermissionsApi: Boolean
+        get() = isBrowserEnvironment && (js(
+            "typeof navigator !== 'undefined' && !!navigator.permissions && typeof navigator.permissions.query === 'function'"
+        ) as Boolean)
+
+    actual fun queryNavigatorPermission(permissionName: String, onStateChanged: (String?) -> Unit) {
+        if (!hasNavigatorPermissionsApi) {
+            onStateChanged(null)
+            return
+        }
+        val cb: (String?) -> Unit = onStateChanged
+        try {
+            js(
+                """
+                (function(name, callback) {
+                    try {
+                        navigator.permissions.query({ name: name }).then(function(status) {
+                            var current = status && typeof status.state === 'string' ? status.state : null;
+                            callback(current);
+                            if (status) {
+                                status.onchange = function() {
+                                    callback(typeof status.state === 'string' ? status.state : null);
+                                };
+                            }
+                        }).catch(function() {
+                            callback(null);
+                        });
+                    } catch (_e) {
+                        callback(null);
+                    }
+                })(permissionName, cb)
+                """
+            )
+        } catch (_: Throwable) {
+            onStateChanged(null)
+        }
+    }
+
+    actual fun requestMediaDevicePermission(video: Boolean, audio: Boolean, onResult: (String?) -> Unit) {
+        if (!isBrowserEnvironment) {
+            onResult(null)
+            return
+        }
+        val cb: (String?) -> Unit = onResult
+        try {
+            js(
+                """
+                (function(wantVideo, wantAudio, callback) {
+                    try {
+                        var md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+                        if (!md || typeof md.getUserMedia !== 'function') {
+                            callback(null);
+                            return;
+                        }
+                        md.getUserMedia({ video: wantVideo, audio: wantAudio }).then(function(stream) {
+                            if (stream && typeof stream.getTracks === 'function') {
+                                var tracks = stream.getTracks();
+                                for (var i = 0; i < tracks.length; i++) {
+                                    if (tracks[i] && typeof tracks[i].stop === 'function') tracks[i].stop();
+                                }
+                            }
+                            callback('granted');
+                        }).catch(function(err) {
+                            var name = err && err.name ? String(err.name) : '';
+                            if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+                                callback('denied');
+                            } else {
+                                callback(null);
+                            }
+                        });
+                    } catch (_e) {
+                        callback(null);
+                    }
+                })(video, audio, cb)
+                """
+            )
+        } catch (_: Throwable) {
+            onResult(null)
+        }
+    }
+
+    actual fun requestGeolocationPermission(onResult: (String?) -> Unit) {
+        if (!isBrowserEnvironment) {
+            onResult(null)
+            return
+        }
+        val cb: (String?) -> Unit = onResult
+        try {
+            js(
+                """
+                (function(callback) {
+                    try {
+                        var geo = typeof navigator !== 'undefined' ? navigator.geolocation : null;
+                        if (!geo || typeof geo.getCurrentPosition !== 'function') {
+                            callback(null);
+                            return;
+                        }
+                        geo.getCurrentPosition(
+                            function() { callback('granted'); },
+                            function(err) {
+                                if (err && err.code === 1) callback('denied');
+                                else callback('prompt');
+                            }
+                        );
+                    } catch (_e) {
+                        callback(null);
+                    }
+                })(cb)
+                """
+            )
+        } catch (_: Throwable) {
+            onResult(null)
+        }
+    }
+
+    actual fun isBrowserNotificationSupported(): Boolean {
+        if (!isBrowserEnvironment) return false
+        return try {
+            js("typeof window !== 'undefined' && typeof window.Notification === 'function'") as Boolean
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    actual fun getBrowserNotificationPermission(): String {
+        if (!isBrowserNotificationSupported()) return "unsupported"
+        return try {
+            (js("typeof window.Notification.permission === 'string' ? window.Notification.permission : 'default'") as? String)
+                ?: "default"
+        } catch (_: Throwable) {
+            "unsupported"
+        }
+    }
+
+    actual fun requestBrowserNotificationPermission(onResult: (String) -> Unit) {
+        if (!isBrowserNotificationSupported()) {
+            onResult("unsupported")
+            return
+        }
+        val cb: (String) -> Unit = onResult
+        try {
+            js(
+                """
+                (function(callback) {
+                    try {
+                        var res = window.Notification.requestPermission(function(legacyPerm) {
+                            callback(typeof legacyPerm === 'string' ? legacyPerm : 'default');
+                        });
+                        if (res && typeof res.then === 'function') {
+                            res.then(function(perm) {
+                                callback(typeof perm === 'string' ? perm : 'default');
+                            }).catch(function() {
+                                callback('denied');
+                            });
+                        }
+                    } catch (_e) {
+                        callback('denied');
+                    }
+                })(cb)
+                """
+            )
+        } catch (_: Throwable) {
+            onResult("denied")
+        }
+    }
+
+    actual fun openBrowserNotification(
+        title: String,
+        body: String,
+        iconUrl: String?,
+        tag: String,
+        requireInteraction: Boolean,
+        onClicked: () -> Unit,
+        onClosed: () -> Unit
+    ): Int {
+        if (!isBrowserNotificationSupported()) return -1
+        val handleId = nextNotificationHandleId++
+        val clickCb: () -> Unit = onClicked
+        val closeCb: () -> Unit = {
+            activeNotificationInstances.remove(handleId)
+            onClosed()
+        }
+        val instance: dynamic = try {
+            val resolvedIcon = iconUrl ?: ""
+            js(
+                """
+                (function(t, b, icon, notifTag, reqInt, onClk, onCls) {
+                    var opts = { body: b, tag: notifTag, requireInteraction: reqInt };
+                    if (icon) opts.icon = icon;
+                    var n = new window.Notification(t, opts);
+                    n.onclick = function() {
+                        try { if (typeof window.focus === 'function') window.focus(); } catch (_e) {}
+                        onClk();
+                    };
+                    n.onclose = function() {
+                        onCls();
+                    };
+                    return n;
+                })(title, body, resolvedIcon, tag, requireInteraction, clickCb, closeCb)
+                """
+            )
+        } catch (_: Throwable) {
+            return -1
+        }
+        activeNotificationInstances[handleId] = instance
+        return handleId
+    }
+
+    actual fun closeBrowserNotification(handleId: Int): Boolean {
+        val instance = activeNotificationInstances.remove(handleId) ?: return false
+        return try {
+            js("(function(n) { if (n && typeof n.close === 'function') n.close(); })(instance)")
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    actual fun presentNativeDialog(dialogElement: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer: dynamic = dialogElement.browserPeer ?: return
+        try {
+            js(
+                """
+                (function(dlg) {
+                    if (!dlg.parentNode && document.body) {
+                        document.body.appendChild(dlg);
+                    }
+                    if (typeof dlg.showModal === 'function' && !dlg.open) {
+                        try { dlg.showModal(); } catch (_e) {}
+                    }
+                })(peer)
+                """
+            )
+        } catch (_: Throwable) {
+            // Ignore dialog showModal errors
+        }
+    }
+
+    actual fun dismissNativeDialog(dialogElement: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer: dynamic = dialogElement.browserPeer ?: return
+        try {
+            js(
+                """
+                (function(dlg) {
+                    if (typeof dlg.close === 'function' && dlg.open) {
+                        try { dlg.close(); } catch (_e) {}
+                    }
+                    if (dlg.parentNode) {
+                        dlg.parentNode.removeChild(dlg);
+                    }
+                })(peer)
+                """
+            )
+        } catch (_: Throwable) {
+            // Ignore dialog close errors
+        }
+    }
+
+    actual fun isAppBadgeSupported(): Boolean {
+        if (headlessAppBadgeHandler != null) return true
+        if (!isBrowserEnvironment) return false
+        return try {
+            js("typeof navigator !== 'undefined' && (typeof navigator.setAppBadge === 'function' || typeof navigator.clearAppBadge === 'function')") as Boolean
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    actual fun setAppBadge(badge: String?): Boolean {
+        headlessAppBadgeHandler?.let { return it(badge) }
+        if (!isBrowserEnvironment) return false
+        val hasBadge = !badge.isNullOrBlank()
+        val badgeCount = badge?.trim()?.toIntOrNull()?.takeIf { it >= 0 } ?: -1
+        return try {
+            js(
+                """
+                (function(hasB, count) {
+                    try {
+                        if (typeof navigator === 'undefined') return false;
+                        if (!hasB) {
+                            if (typeof navigator.clearAppBadge === 'function') {
+                                var r1 = navigator.clearAppBadge();
+                                if (r1 && typeof r1.catch === 'function') r1.catch(function() {});
+                                return true;
+                            }
+                            if (typeof navigator.setAppBadge === 'function') {
+                                var r2 = navigator.setAppBadge(0);
+                                if (r2 && typeof r2.catch === 'function') r2.catch(function() {});
+                                return true;
+                            }
+                            return false;
+                        }
+                        if (typeof navigator.setAppBadge !== 'function') return false;
+                        var r3 = count >= 0 ? navigator.setAppBadge(count) : navigator.setAppBadge();
+                        if (r3 && typeof r3.catch === 'function') r3.catch(function() {});
+                        return true;
+                    } catch (_e) {
+                        return false;
+                    }
+                })(hasBadge, badgeCount)
+                """
+            ) as Boolean
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    actual val hasNavigatorWakeLockApi: Boolean
+        get() = isBrowserEnvironment && try {
+            js("typeof navigator !== 'undefined' && !!navigator.wakeLock && typeof navigator.wakeLock.request === 'function'") as Boolean
+        } catch (_: Throwable) {
+            false
+        }
+
+    actual fun setScreenWakeLockEnabled(enabled: Boolean) {
+        screenWakeLockDesiredState = enabled
+        if (!isBrowserEnvironment) return
+        try {
+            js(
+                """
+                (function(want) {
+                    if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+                    var win = window;
+                    win.__genericUiWakeLockDesired = !!want;
+                    var acquireWakeSentinel = function() {
+                        if (!win.__genericUiWakeLockDesired) return;
+                        if (win.__genericUiWakeSentinel && !win.__genericUiWakeSentinel.released) return;
+                        if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') return;
+                        var wl = navigator.wakeLock;
+                        if (!wl || typeof wl.request !== 'function') return;
+                        try {
+                            var p = wl.request('screen');
+                            if (p && typeof p.then === 'function') {
+                                p.then(function(sentinel) {
+                                    if (!win.__genericUiWakeLockDesired) {
+                                        try { sentinel.release(); } catch (_e) {}
+                                        return;
+                                    }
+                                    win.__genericUiWakeSentinel = sentinel;
+                                    if (sentinel && typeof sentinel.addEventListener === 'function') {
+                                        sentinel.addEventListener('release', function() {
+                                            if (win.__genericUiWakeSentinel === sentinel) {
+                                                win.__genericUiWakeSentinel = null;
+                                            }
+                                        });
+                                    }
+                                }).catch(function(_err) {});
+                            }
+                        } catch (_err) {}
+                    };
+                    if (!win.__genericUiWakeLockVisInstalled && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+                        win.__genericUiWakeLockVisInstalled = true;
+                        document.addEventListener('visibilitychange', function() {
+                            if (win.__genericUiWakeLockDesired && document.visibilityState === 'visible') {
+                                acquireWakeSentinel();
+                            }
+                        });
+                    }
+                    if (want) {
+                        acquireWakeSentinel();
+                    } else {
+                        var active = win.__genericUiWakeSentinel;
+                        win.__genericUiWakeSentinel = null;
+                        if (active && typeof active.release === 'function') {
+                            try { active.release(); } catch (_e) {}
+                        }
+                    }
+                })(enabled)
+                """
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    actual fun hasNavigatorClipboardApi(): Boolean {
+        if (!isBrowserEnvironment) return false
+        return try {
+            js("typeof navigator !== 'undefined' && !!navigator.clipboard") as Boolean
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    actual fun readBrowserClipboardTextAsync(onResult: (String?) -> Unit) {
+        if (!isBrowserEnvironment) {
+            onResult(cachedClipboardTextState)
+            return
+        }
+        try {
+            val cb: (String?, Boolean) -> Unit = { txt, ok ->
+                if (ok && txt != null) {
+                    cachedClipboardTextState = txt
+                    onResult(txt)
+                } else {
+                    onResult(null)
+                }
+            }
+            js(
+                """
+                (function(done) {
+                    try {
+                        var nav = typeof navigator !== 'undefined' ? navigator : null;
+                        if (!nav || !nav.clipboard || typeof nav.clipboard.readText !== 'function') {
+                            done(null, false);
+                            return;
+                        }
+                        nav.clipboard.readText().then(function(t) {
+                            done(typeof t === 'string' ? t : '', true);
+                        }).catch(function(_e) {
+                            done(null, false);
+                        });
+                    } catch (_e) {
+                        done(null, false);
+                    }
+                })(cb)
+                """
+            )
+        } catch (_: Throwable) {
+            onResult(null)
+        }
+    }
+
+    actual fun writeBrowserClipboardTextAsync(text: String, onComplete: () -> Unit) {
+        cachedClipboardTextState = text
+        if (!isBrowserEnvironment) {
+            onComplete()
+            return
+        }
+        try {
+            val cb: () -> Unit = { onComplete() }
+            js(
+                """
+                (function(val, done) {
+                    try {
+                        var nav = typeof navigator !== 'undefined' ? navigator : null;
+                        if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+                            var p = nav.clipboard.writeText(val);
+                            if (p && typeof p.then === 'function') {
+                                p.then(function() { done(); }).catch(function() { done(); });
+                                return;
+                            }
+                        }
+                        if (typeof document !== 'undefined' && typeof document.createElement === 'function' && document.body) {
+                            var ta = document.createElement('textarea');
+                            ta.value = val;
+                            ta.setAttribute('readonly', '');
+                            ta.style.position = 'fixed';
+                            ta.style.opacity = '0';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            try { document.execCommand('copy'); } catch (_e) {}
+                            if (ta.parentNode) ta.parentNode.removeChild(ta);
+                        }
+                        done();
+                    } catch (_e) {
+                        done();
+                    }
+                })(text, cb)
+                """
+            )
+        } catch (_: Throwable) {
+            onComplete()
         }
     }
 }

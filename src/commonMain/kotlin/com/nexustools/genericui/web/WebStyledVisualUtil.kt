@@ -1,5 +1,6 @@
 package com.nexustools.genericui.web
 
+import com.nexustools.genericui.component.shell.Application
 import com.nexustools.genericui.enums.ui.ThemeMode
 import com.nexustools.genericui.style.css.ComponentStyle
 import com.nexustools.genericui.style.css.ComputedStyle
@@ -15,6 +16,44 @@ import com.nexustools.genericui.web.style.WebCssValueSerializer
  */
 internal object WebStyledVisualUtil {
 
+    private val SEMANTIC_BUTTON_CLASS_REGEX =
+        Regex("^(?:styled-)?btn-(?:outline-)?(?:primary|secondary|success|danger|warning|info|light|dark|link)$")
+
+    internal fun resolveIsDarkTheme(element: WebDomElement? = null): Boolean {
+        var cur: WebDomElement? = element
+        while (cur != null) {
+            when (cur.getAttribute("data-surface-theme")?.trim()?.lowercase()) {
+                "dark" -> return true
+                "light" -> return false
+                "auto" -> {
+                    val appTheme = Application.current?.getResolvedTheme()
+                    if (appTheme != null) return appTheme == ThemeMode.DARK
+                    return SystemThemeDetector.detectSystemTheme() == ThemeMode.DARK
+                }
+            }
+            when (cur.getAttribute("data-bs-theme")?.trim()?.lowercase()) {
+                "dark" -> return true
+                "light" -> return false
+            }
+            val classes = cur.enumClasses + cur.classList
+            if ("bs-theme-dark" in classes) return true
+            if ("bs-theme-light" in classes) return false
+            cur = cur.parent
+        }
+        val appTheme = Application.current?.getResolvedTheme()
+        if (appTheme != null) {
+            return appTheme == ThemeMode.DARK
+        }
+        return SystemThemeDetector.detectSystemTheme() == ThemeMode.DARK
+    }
+
+    internal fun isSemanticStyledButton(element: WebDomElement): Boolean {
+        if (!element.tagName.equals("button", ignoreCase = true)) return false
+        return (element.enumClasses + element.classList).any { token ->
+            SEMANTIC_BUTTON_CLASS_REGEX.matches(token)
+        }
+    }
+
     fun resolveStyledVisuals(
         componentStyle: ComponentStyle?,
         computedStyle: ComputedStyle,
@@ -26,9 +65,10 @@ internal object WebStyledVisualUtil {
         isEnabled: Boolean,
         isHovered: Boolean,
         isFocused: Boolean,
-        isActivePressed: Boolean
+        isActivePressed: Boolean,
+        element: WebDomElement? = null
     ): StyledVisualSpec {
-        val isDark = SystemThemeDetector.detectSystemTheme() == ThemeMode.DARK
+        val isDark = resolveIsDarkTheme(element)
         val computedBase = StyledVisualSpec.fromComponentAndComputed(
             componentStyle = componentStyle,
             computedStyle = computedStyle,
@@ -104,6 +144,7 @@ internal object WebStyledVisualUtil {
         isFocused: Boolean = false
     ) {
         val element = impl.nativeWidget
+        val semanticButton = isSemanticStyledButton(element)
         val nextKeys = linkedSetOf<String>()
 
         fun setVisualProp(key: String, value: String, important: Boolean = false) {
@@ -111,17 +152,25 @@ internal object WebStyledVisualUtil {
             element.setStyle(key, value, important)
         }
 
-        effective.backgroundColor?.let {
-            setVisualProp("background-color", it.toCssRgbaString())
-        }
         val gradient = effective.backgroundGradient
+        effective.backgroundColor?.let {
+            if (!semanticButton || gradient != null) {
+                setVisualProp("background-color", it.toCssRgbaString())
+            } else {
+                impl.restoreExplicitComponentStyleProperty("background-color")
+            }
+        }
         if (gradient != null) {
             setVisualProp("background-image", WebCssValueSerializer.serializeGradient(gradient))
         } else if (baseVisuals.backgroundGradient != null && effective.backgroundColor != null) {
             setVisualProp("background-image", "none")
         }
         effective.textColor?.let {
-            setVisualProp("color", it.toCssRgbaString())
+            if (!semanticButton) {
+                setVisualProp("color", it.toCssRgbaString())
+            } else {
+                impl.restoreExplicitComponentStyleProperty("color")
+            }
         }
         val placeholderColor = effective.placeholderColor
         if (placeholderColor != null) {
@@ -139,15 +188,22 @@ internal object WebStyledVisualUtil {
         effective.fontWeightNumeric?.takeIf { it > 0 }?.let {
             setVisualProp("font-weight", it.toString())
         }
-        if (effective.hasBorder) {
-            setVisualProp("border-width", "${effective.borderWidthPx ?: 1f}px")
-            setVisualProp("border-style", (effective.borderStyle?.cssValue ?: "solid"))
-            effective.borderColor?.let {
-                setVisualProp("border-color", it.toCssRgbaString())
+        if (!semanticButton) {
+            if (effective.hasBorder) {
+                setVisualProp("border-width", "${effective.borderWidthPx ?: 1f}px")
+                setVisualProp("border-style", (effective.borderStyle?.cssValue ?: "solid"))
+                effective.borderColor?.let {
+                    setVisualProp("border-color", it.toCssRgbaString())
+                }
+            } else if (effective.borderWidthPx != null && effective.borderWidthPx <= 0f) {
+                setVisualProp("border", "none", important = true)
+                setVisualProp("border-width", "0px", important = true)
             }
-        } else if (effective.borderWidthPx != null && effective.borderWidthPx <= 0f) {
-            setVisualProp("border", "none", important = true)
-            setVisualProp("border-width", "0px", important = true)
+        } else {
+            impl.restoreExplicitComponentStyleProperty("border")
+            impl.restoreExplicitComponentStyleProperty("border-width")
+            impl.restoreExplicitComponentStyleProperty("border-style")
+            impl.restoreExplicitComponentStyleProperty("border-color")
         }
         effective.borderRadiusPx?.let {
             setVisualProp("border-radius", "${it}px")

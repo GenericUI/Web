@@ -24,12 +24,22 @@ class WebDomElement(val tagName: String) {
 
     var id: String = ""
         set(value) {
+            if (field == value) return
             field = value
             WebBrowserDomBridge.syncId(this, value)
         }
 
     private val userClassList: MutableSet<String> = linkedSetOf()
     private val backingEnumClassList: MutableSet<String> = linkedSetOf()
+    private var lastSyncedDomClassName: String = ""
+
+    private fun syncEffectiveClassNameIfChanged() {
+        val effective = getEffectiveDomClassName()
+        if (effective != lastSyncedDomClassName) {
+            lastSyncedDomClassName = effective
+            WebBrowserDomBridge.syncClassName(this, effective)
+        }
+    }
 
     val classList: MutableSet<String> = object : AbstractMutableSet<String>() {
         override val size: Int
@@ -40,7 +50,7 @@ class WebDomElement(val tagName: String) {
             if (trimmed.isEmpty()) return false
             val added = userClassList.add(trimmed)
             if (added) {
-                WebBrowserDomBridge.syncClassName(this@WebDomElement, getEffectiveDomClassName())
+                syncEffectiveClassNameIfChanged()
             }
             return added
         }
@@ -48,7 +58,7 @@ class WebDomElement(val tagName: String) {
         override fun remove(element: String): Boolean {
             val removed = userClassList.remove(element.trim())
             if (removed) {
-                WebBrowserDomBridge.syncClassName(this@WebDomElement, getEffectiveDomClassName())
+                syncEffectiveClassNameIfChanged()
             }
             return removed
         }
@@ -56,7 +66,7 @@ class WebDomElement(val tagName: String) {
         override fun clear() {
             if (userClassList.isNotEmpty()) {
                 userClassList.clear()
-                WebBrowserDomBridge.syncClassName(this@WebDomElement, getEffectiveDomClassName())
+                syncEffectiveClassNameIfChanged()
             }
         }
 
@@ -67,7 +77,7 @@ class WebDomElement(val tagName: String) {
                 override fun next(): String = delegate.next()
                 override fun remove() {
                     delegate.remove()
-                    WebBrowserDomBridge.syncClassName(this@WebDomElement, getEffectiveDomClassName())
+                    syncEffectiveClassNameIfChanged()
                 }
             }
         }
@@ -79,39 +89,41 @@ class WebDomElement(val tagName: String) {
     fun setEnumClasses(classes: Collection<String>) {
         backingEnumClassList.clear()
         for (raw in classes) {
-            for (token in raw.trim().split(Regex("\\s+"))) {
-                if (token.isNotEmpty()) {
-                    backingEnumClassList.add(token)
-                }
+            forEachWhitespaceToken(raw) { token ->
+                backingEnumClassList.add(token)
             }
         }
-        WebBrowserDomBridge.syncClassName(this, getEffectiveDomClassName())
+        syncEffectiveClassNameIfChanged()
     }
 
-    fun getEffectiveDomClassName(): String =
-        (backingEnumClassList + userClassList).joinToString(" ")
+    fun getEffectiveDomClassName(): String = when {
+        backingEnumClassList.isEmpty() && userClassList.isEmpty() -> ""
+        userClassList.isEmpty() -> backingEnumClassList.joinToString(" ")
+        backingEnumClassList.isEmpty() -> userClassList.joinToString(" ")
+        else -> (backingEnumClassList + userClassList).joinToString(" ")
+    }
 
     fun addClass(className: String) {
         var changed = false
-        for (token in className.trim().split(Regex("\\s+"))) {
-            if (token.isNotEmpty() && userClassList.add(token)) {
+        forEachWhitespaceToken(className) { token ->
+            if (userClassList.add(token)) {
                 changed = true
             }
         }
         if (changed) {
-            WebBrowserDomBridge.syncClassName(this, getEffectiveDomClassName())
+            syncEffectiveClassNameIfChanged()
         }
     }
 
     fun removeClass(className: String) {
         var changed = false
-        for (token in className.trim().split(Regex("\\s+"))) {
-            if (token.isNotEmpty() && userClassList.remove(token)) {
+        forEachWhitespaceToken(className) { token ->
+            if (userClassList.remove(token)) {
                 changed = true
             }
         }
         if (changed) {
-            WebBrowserDomBridge.syncClassName(this, getEffectiveDomClassName())
+            syncEffectiveClassNameIfChanged()
         }
     }
 
@@ -122,8 +134,10 @@ class WebDomElement(val tagName: String) {
 
     fun setClassName(value: String) {
         userClassList.clear()
-        value.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach { userClassList.add(it) }
-        WebBrowserDomBridge.syncClassName(this, getEffectiveDomClassName())
+        forEachWhitespaceToken(value) { token ->
+            userClassList.add(token)
+        }
+        syncEffectiveClassNameIfChanged()
     }
 
     var className: String
@@ -166,11 +180,18 @@ class WebDomElement(val tagName: String) {
         val cleanProp = property.trim()
         val lowerProp = cleanProp.lowercase()
         if (value == null) {
-            backingStyle.remove(cleanProp)
-            backingStyle.remove(lowerProp)
-            styleImportantProps.remove(lowerProp)
-            WebBrowserDomBridge.syncStyle(this, cleanProp, null, false)
+            val hadClean = backingStyle.remove(cleanProp) != null
+            val hadLower = backingStyle.remove(lowerProp) != null
+            val hadImp = styleImportantProps.remove(lowerProp)
+            if (hadClean || hadLower || hadImp) {
+                WebBrowserDomBridge.syncStyle(this, cleanProp, null, false)
+            }
         } else {
+            val prevValue = backingStyle[cleanProp]
+            val prevImp = lowerProp in styleImportantProps
+            if (prevValue == value && prevImp == important) {
+                return
+            }
             backingStyle[cleanProp] = value
             if (important) {
                 styleImportantProps.add(lowerProp)
@@ -193,6 +214,7 @@ class WebDomElement(val tagName: String) {
 
     var textContent: String = ""
         set(value) {
+            if (field == value) return
             field = value
             WebBrowserDomBridge.syncTextContent(this, value)
         }
@@ -301,6 +323,9 @@ class WebDomElement(val tagName: String) {
         get() = listeners
 
     init {
+        if (tagName.equals("iframe", ignoreCase = true)) {
+            anyIframeCreated = true
+        }
         WebBrowserDomBridge.createPeer(this)
     }
 
@@ -398,6 +423,7 @@ class WebDomElement(val tagName: String) {
     }
 
     fun setAttribute(name: String, value: String) {
+        if (attributes[name] == value) return
         attributes[name] = value
         if (name.equals("tabindex", ignoreCase = true)) {
             value.toIntOrNull()?.let { tabIndex = it }
@@ -617,9 +643,22 @@ class WebDomElement(val tagName: String) {
 
     companion object {
         const val LONG_PRESS_THRESHOLD_MS: Int = 500
+        internal var anyIframeCreated: Boolean = false
         internal var activePopupHitTestDom: WebDomElement? = null
         internal var activePopupHitTestX: Int = 0
         internal var activePopupHitTestY: Int = 0
+
+        internal inline fun forEachWhitespaceToken(raw: String, action: (String) -> Unit) {
+            val len = raw.length
+            var i = 0
+            while (i < len) {
+                while (i < len && raw[i] <= ' ') i++
+                if (i >= len) break
+                val start = i
+                while (i < len && raw[i] > ' ') i++
+                action(raw.substring(start, i))
+            }
+        }
 
         private fun resolveOwnerOrSelf(targetDom: WebDomElement?): Any? {
             var cur: WebDomElement? = targetDom

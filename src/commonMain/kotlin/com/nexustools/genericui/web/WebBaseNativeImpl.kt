@@ -58,6 +58,7 @@ open class WebBaseNativeImpl(
     private var onWheelCallback: ((WheelEvent) -> Unit)? = null
     private var onKeyDownCallback: ((KeyEvent) -> Unit)? = null
     private var onKeyUpCallback: ((KeyEvent) -> Unit)? = null
+    private var onLayoutSizeChangedCallback: ((widthDp: Int, heightDp: Int) -> Unit)? = null
 
     private val contextMenuDomListener: (Any?) -> Unit = { ev ->
         val pe = when (ev) {
@@ -102,6 +103,16 @@ open class WebBaseNativeImpl(
             val we = (ev as? WheelEvent) ?: WheelEvent(0f, 0f, 0f, 0f)
             onWheelCallback?.invoke(we)
         }
+        nativeWidget.addEventListener("focus") {
+            if (!enabledFlag || !isEffectivelyFocusableInDom()) {
+                focusedStateFlag = false
+                val focusTarget = resolveFocusTargetElement()
+                WebBrowserDomBridge.blurDomElement(nativeWidget)
+                if (focusTarget !== nativeWidget) {
+                    WebBrowserDomBridge.blurDomElement(focusTarget)
+                }
+            }
+        }
         nativeWidget.addEventListener("keydown") { ev ->
             val ke = (ev as? KeyEvent) ?: KeyEvent("")
             onKeyDownCallback?.invoke(ke)
@@ -116,7 +127,7 @@ open class WebBaseNativeImpl(
         val enumClasses = linkedSetOf<String>()
         val prefix = componentClassPrefix.trim()
         if (prefix.isNotEmpty() && prefix != "btn") {
-            prefix.split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach { enumClasses.add(it) }
+            WebDomElement.forEachWhitespaceToken(prefix) { enumClasses.add(it) }
         }
         val normalizedSnapshot = styleSnapshot.copy(type = styleSnapshot.type?.takeIf { it != BootstrapType.NONE })
         enumClasses.addAll(BootstrapClassMapper.toEnumClassSet(normalizedSnapshot))
@@ -236,32 +247,62 @@ open class WebBaseNativeImpl(
 
     protected open fun resolveFocusTargetElement(): WebDomElement = nativeWidget
 
+    internal fun isEffectivelyFocusableInDom(): Boolean {
+        if (!focusableState) return false
+        var cur: WebDomElement? = nativeWidget
+        while (cur != null) {
+            if (cur.hasAttribute("inert")) return false
+            val owner = cur.ownerNativeImpl as? WebBaseNativeImpl
+            if (owner != null && !owner.isFocusable()) return false
+            cur = cur.parent
+        }
+        return true
+    }
+
+    protected fun applyElementTabIndex(el: WebDomElement, focusable: Boolean) {
+        if (!focusable) {
+            el.setAttribute("tabindex", "-1")
+            el.tabIndex = -1
+        } else {
+            if (el.hasAttribute("tabindex")) {
+                el.removeAttribute("tabindex")
+            }
+            el.tabIndex = 0
+        }
+    }
+
+    protected fun syncUnownedFocusableDescendants(root: WebDomElement, focusable: Boolean) {
+        for (child in root.children) {
+            if (child.ownerNativeImpl != null) continue
+            val tag = child.tagName.lowercase()
+            val isNativelyFocusableTag = tag == "button" ||
+                tag == "input" ||
+                tag == "select" ||
+                tag == "textarea" ||
+                (tag == "a" && child.hasAttribute("href"))
+            if (isNativelyFocusableTag) {
+                applyElementTabIndex(child, focusable)
+                if (!focusable) {
+                    WebBrowserDomBridge.blurDomElement(child)
+                }
+            }
+            syncUnownedFocusableDescendants(child, focusable)
+        }
+    }
+
     override fun setFocusable(focusable: Boolean) {
+        val wasFocused = focusedStateFlag || isFocusedState()
         focusableState = focusable
         val focusTarget = resolveFocusTargetElement()
+        applyElementTabIndex(focusTarget, focusable)
+        syncUnownedFocusableDescendants(nativeWidget, focusable)
         if (!focusable) {
-            if (focusTarget.getAttribute(ATTR_PREV_TABINDEX) == null) {
-                val prev = focusTarget.getAttribute("tabindex") ?: PREV_TABINDEX_NONE
-                focusTarget.setAttribute(ATTR_PREV_TABINDEX, prev)
-            }
-            focusTarget.setAttribute("tabindex", "-1")
-            focusTarget.tabIndex = -1
-            if (focusedStateFlag || isFocusedState()) {
+            if (wasFocused) {
                 setFocusedState(false)
+            } else {
+                focusedStateFlag = false
             }
             WebBrowserDomBridge.blurDomElement(focusTarget)
-        } else {
-            val prev = focusTarget.getAttribute(ATTR_PREV_TABINDEX)
-            if (prev != null) {
-                if (prev == PREV_TABINDEX_NONE) {
-                    focusTarget.removeAttribute("tabindex")
-                    focusTarget.tabIndex = 0
-                } else {
-                    focusTarget.setAttribute("tabindex", prev)
-                    focusTarget.tabIndex = prev.toIntOrNull() ?: 0
-                }
-                focusTarget.removeAttribute(ATTR_PREV_TABINDEX)
-            }
         }
     }
 
@@ -274,7 +315,7 @@ open class WebBaseNativeImpl(
     override fun isHoveredState(): Boolean = if (!enabledFlag) false else hoveredStateFlag
 
     override fun setFocusedState(focused: Boolean) {
-        val coerced = if (!enabledFlag || !focusableState) false else focused
+        val coerced = if (!enabledFlag || !isEffectivelyFocusableInDom()) false else focused
         focusedStateFlag = coerced
         val focusTarget = resolveFocusTargetElement()
         if (coerced) {
@@ -284,7 +325,8 @@ open class WebBaseNativeImpl(
         }
     }
 
-    override fun isFocusedState(): Boolean = if (!enabledFlag || !focusableState) false else focusedStateFlag
+    override fun isFocusedState(): Boolean =
+        if (!enabledFlag || !isEffectivelyFocusableInDom()) false else focusedStateFlag
 
     override fun setActivePressedState(active: Boolean) {
         activePressedStateFlag = if (!enabledFlag) false else active
@@ -353,11 +395,12 @@ open class WebBaseNativeImpl(
             nativeWidget.setStyle(oldKey, null, false)
         }
         for ((prop, pair) in newProps) {
+            if (appliedComponentStyleProps[prop] == pair) continue
             val (value, isImp) = pair
             appliedComponentStyleKeys.add(prop)
-            appliedComponentStyleProps[prop] = value to isImp
+            appliedComponentStyleProps[prop] = pair
             if (prop == "display" && value != "none") {
-                savedDisplayWhenVisible = value to isImp
+                savedDisplayWhenVisible = pair
             }
             nativeWidget.setStyle(prop, value, isImp)
         }
@@ -468,7 +511,7 @@ open class WebBaseNativeImpl(
         WebBrowserDomBridge.scheduleTimeout(delayMs, action)
 
     override fun setOnClick(listener: (() -> Unit)?) { onClickCallback = listener }
-    internal fun hasClickListener(): Boolean = onClickCallback != null
+    internal open fun hasClickListener(): Boolean = onClickCallback != null
     override fun setOnDoubleClick(listener: (() -> Unit)?) { onDoubleClickCallback = listener }
     override fun setOnContextMenu(listener: ((PointerEvent) -> Unit)?) {
         onContextMenuCallback = listener
@@ -492,16 +535,18 @@ open class WebBaseNativeImpl(
     override fun setOnKeyUp(listener: ((KeyEvent) -> Unit)?) { onKeyUpCallback = listener }
     internal fun hasKeyUpListener(): Boolean = onKeyUpCallback != null
 
+    override fun setOnLayoutSizeChanged(listener: ((widthDp: Int, heightDp: Int) -> Unit)?) {
+        onLayoutSizeChangedCallback = listener
+        WebBrowserDomBridge.observeElementLayoutSize(nativeWidget, listener)
+    }
+
     override fun dispose() {
         if (isDisposed) return
         isDisposed = true
         activeTransitionTokens.clear()
+        onLayoutSizeChangedCallback = null
+        WebBrowserDomBridge.observeElementLayoutSize(nativeWidget, null)
         WebBrowserDomBridge.cancelAllElementPropertyAnimations(nativeWidget)
         nativeWidget.remove()
-    }
-
-    private companion object {
-        const val ATTR_PREV_TABINDEX = "data-genericui-prev-tabindex"
-        const val PREV_TABINDEX_NONE = "__none__"
     }
 }

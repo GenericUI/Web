@@ -2,11 +2,14 @@ package com.nexustools.genericui.web
 
 import com.nexustools.genericui.core.NativeImpl
 import com.nexustools.genericui.enums.dialog.DialogPresentationStyle
+import com.nexustools.genericui.enums.ui.ThemeMode
 import com.nexustools.genericui.geometry.Size
 import com.nexustools.genericui.nativeimpl.dialog.DialogWindowNativeImpl
 import com.nexustools.genericui.nativeimpl.shell.WindowNativeImpl
 import com.nexustools.genericui.style.css.ComponentStyle
 import com.nexustools.genericui.style.css.ComputedStyle
+import com.nexustools.genericui.style.theme.SystemThemeDetector
+import com.nexustools.genericui.web.style.WebCssStyleTranslator
 
 /**
  * Web implementation of [DialogWindowNativeImpl] rendered as a centered Bootstrap 5 modal dialog
@@ -33,6 +36,7 @@ class WebDialogWindowImpl :
     private var onClosedListener: (() -> Unit)? = null
     private var preferredDialogSize: Size? = null
     private var isDialogShowing: Boolean = false
+    private val forwardedSurfaceStyleKeys = linkedSetOf<String>()
 
     val modalDialog = WebDomElement("div").apply {
         classList.addAll(listOf("modal-dialog", "modal-dialog-centered"))
@@ -160,17 +164,10 @@ class WebDialogWindowImpl :
         nativeWidget.setStyle("justify-content", "center", true)
         nativeWidget.setStyle("overflow-x", "hidden", true)
         nativeWidget.setStyle("overflow-y", "auto", true)
-        if (modalFlag) {
-            nativeWidget.setStyle("background-color", "rgba(0, 0, 0, 0.55)", true)
-            nativeWidget.setStyle("-webkit-backdrop-filter", "blur(6px)", true)
-            nativeWidget.setStyle("backdrop-filter", "blur(6px)", true)
-            nativeWidget.setStyle("pointer-events", "auto", true)
-        } else {
-            nativeWidget.setStyle("background-color", "transparent", true)
-            nativeWidget.style.remove("-webkit-backdrop-filter")
-            nativeWidget.style.remove("backdrop-filter")
-            nativeWidget.setStyle("pointer-events", "none", true)
-        }
+        nativeWidget.setStyle("background-color", "transparent", true)
+        nativeWidget.style.remove("-webkit-backdrop-filter")
+        nativeWidget.style.remove("backdrop-filter")
+        nativeWidget.setStyle("pointer-events", if (modalFlag) "auto" else "none", true)
         updateDialogDimensions()
     }
 
@@ -231,8 +228,70 @@ class WebDialogWindowImpl :
         updatePreferredDialogSize(Size(width, height))
     }
 
+    override fun setAttribute(name: String, value: String?) {
+        super<WebBaseContainerNativeImpl>.setAttribute(name, value)
+        if (name == "data-surface-theme") {
+            syncSurfaceThemeToModalRoot(value)
+        }
+    }
+
+    private fun syncSurfaceThemeToModalRoot(
+        rawSurfaceTheme: String? = nativeWidget.getAttribute("data-surface-theme")
+    ) {
+        when (rawSurfaceTheme?.trim()?.lowercase()) {
+            "dark" -> {
+                nativeWidget.setAttribute("data-bs-theme", "dark")
+                nativeWidget.classList.remove("bs-theme-light")
+                nativeWidget.classList.add("bs-theme-dark")
+            }
+            "light" -> {
+                nativeWidget.setAttribute("data-bs-theme", "light")
+                nativeWidget.classList.remove("bs-theme-dark")
+                nativeWidget.classList.add("bs-theme-light")
+            }
+            "auto" -> {
+                val bsTheme = WebApplicationImpl.activeApplication?.appliedBootstrapTheme
+                    ?: if (SystemThemeDetector.detectSystemTheme() == ThemeMode.LIGHT) "light" else "dark"
+                nativeWidget.setAttribute("data-bs-theme", bsTheme)
+                nativeWidget.classList.remove(if (bsTheme == "light") "bs-theme-dark" else "bs-theme-light")
+                nativeWidget.classList.add(if (bsTheme == "light") "bs-theme-light" else "bs-theme-dark")
+            }
+            else -> {
+                nativeWidget.removeAttribute("data-bs-theme")
+                nativeWidget.classList.remove("bs-theme-dark")
+                nativeWidget.classList.remove("bs-theme-light")
+            }
+        }
+    }
+
+    private fun isModalSurfaceStyleProperty(prop: String): Boolean =
+        prop == "background-color" ||
+            prop == "background-image" ||
+            prop == "color" ||
+            prop == "box-shadow" ||
+            prop == "backdrop-filter" ||
+            prop == "-webkit-backdrop-filter" ||
+            prop == "border" ||
+            prop.startsWith("border-")
+
     override fun applyComponentStyle(style: ComponentStyle) {
         super<WebBaseContainerNativeImpl>.applyComponentStyle(style)
+        val decls = WebCssStyleTranslator.toInlineCssDeclarations(ComputedStyle.EMPTY, style)
+        val nextSurfaceKeys = linkedSetOf<String>()
+        for ((prop, pair) in decls) {
+            if (isModalSurfaceStyleProperty(prop)) {
+                nextSurfaceKeys.add(prop)
+                modalContent.setStyle(prop, pair.first, pair.second)
+                nativeWidget.setStyle(prop, null, false)
+            }
+        }
+        for (staleKey in forwardedSurfaceStyleKeys) {
+            if (staleKey !in nextSurfaceKeys) {
+                modalContent.setStyle(staleKey, null, false)
+            }
+        }
+        forwardedSurfaceStyleKeys.clear()
+        forwardedSurfaceStyleKeys.addAll(nextSurfaceKeys)
         // Re-assert full-viewport modal overlay styles on nativeWidget so component styles never break centering
         applyModalOverlayStyles()
         if (isDialogShowing) {
@@ -348,6 +407,7 @@ class WebDialogWindowImpl :
             nativeWidget.remove()
             appRoot.appendChild(nativeWidget)
         }
+        syncSurfaceThemeToModalRoot()
         applyModalOverlayStyles()
         nativeWidget.classList.add("show")
         setVisible(true)

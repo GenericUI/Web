@@ -26,6 +26,7 @@ class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-g
     private var itemFactory: ((Int) -> NativeImpl<*>)? = null
     private var onViewportScrollChangedListener: ((Float, Float) -> Unit)? = null
     private var explicitViewportWindowProvided: Boolean = false
+    private var hasReceivedExplicitViewportMetrics: Boolean = false
     private var isHandlingBrowserScroll: Boolean = false
     private var measuredAvgRowHeightPx: Float = 0f
     private var measurementPassScheduled: Boolean = false
@@ -56,6 +57,7 @@ class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-g
     }
 
     private val mountedItems = linkedMapOf<Int, NativeImpl<*>>()
+    private var lastAutoExpandedRangeKey: Long = -1L
 
     val mountedItemIndices: Set<Int>
         get() = mountedItems.keys.toSet()
@@ -235,6 +237,7 @@ class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-g
         trailingSpacerPx: Float,
         totalContentExtentPx: Float
     ) {
+        hasReceivedExplicitViewportMetrics = true
         explicitViewportWindowProvided = true
         firstVisibleIndex = firstActiveIndex
         lastVisibleIndex = lastActiveIndex
@@ -294,7 +297,7 @@ class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-g
             1f
         }
         nativeWidget.scrollTop = (targetRow * estimatedRowHeightPx * fromEstimatedScale).toDouble()
-        if (totalItemCount > 0) {
+        if (totalItemCount > 0 && !hasReceivedExplicitViewportMetrics) {
             explicitViewportWindowProvided = false
             recomputeVisibleWindow()
         }
@@ -315,7 +318,8 @@ class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-g
         if (!wasExplicitWindow) {
             val totalRows = ceil(totalItemCount.toDouble() / columnsCount.toDouble()).toInt()
             val scrollOffset = nativeWidget.scrollTop.coerceAtLeast(0.0)
-            val viewportHeight = nativeWidget.clientHeight.coerceAtLeast(estimatedRowHeightPx * 4)
+            val maxReasonableHeight = (estimatedRowHeightPx * 24).coerceAtLeast(2400)
+            val viewportHeight = nativeWidget.clientHeight.coerceIn(estimatedRowHeightPx * 4, maxReasonableHeight)
             val rowHeight = max(1, estimatedRowHeightPx).toDouble()
 
             val visibleRows = max(1, ceil(viewportHeight / rowHeight).toInt())
@@ -386,11 +390,13 @@ class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-g
                     topSpacer.style["height"] = "${leadingPx}px"
                     bottomSpacer.style["height"] = "${trailingPx}px"
                 }
-                val liveViewportHeight = WebBrowserDomBridge.getClientHeight(nativeWidget, 0)
+                val liveViewportHeight = WebBrowserDomBridge.getClientHeight(nativeWidget, 0).coerceAtMost(2400)
                 val effectiveRowHeight = if (measuredAvgRowHeightPx > 1f) measuredAvgRowHeightPx.roundToInt() else estimatedRowHeightPx
                 val renderedRows = ceil((lastVisibleIndex - firstVisibleIndex + 1).coerceAtLeast(0).toDouble() / columnsCount.toDouble()).toInt()
                 val currentMountedSpanPx = renderedRows * effectiveRowHeight
-                if (liveViewportHeight > currentMountedSpanPx && lastVisibleIndex < totalItemCount - 1) {
+                val rangeKey = (firstVisibleIndex.toLong() shl 32) or (lastVisibleIndex.toLong() and 0xFFFF_FFFFL)
+                if (liveViewportHeight > currentMountedSpanPx && lastVisibleIndex < totalItemCount - 1 && rangeKey != lastAutoExpandedRangeKey) {
+                    lastAutoExpandedRangeKey = rangeKey
                     val rawScrollOffset = nativeWidget.scrollTop.coerceAtLeast(0.0).toFloat()
                     dispatchViewportScroll(rawScrollOffset, liveViewportHeight.toFloat())
                 }

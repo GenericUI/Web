@@ -23,6 +23,39 @@ open class WebBaseContainerNativeImpl(
         }
     }
 
+    override fun setFocusable(focusable: Boolean) {
+        if (!focusable) {
+            blurFocusedSubtree(nativeWidget)
+        }
+        super<WebBaseNativeImpl>.setFocusable(focusable)
+        applyElementTabIndex(nativeWidget, focusable)
+    }
+
+    private fun blurFocusedSubtree(root: WebDomElement) {
+        WebBrowserDomBridge.blurDomElement(root)
+        fun walk(node: WebDomElement) {
+            for (child in node.children) {
+                val owner = child.ownerNativeImpl as? WebBaseNativeImpl
+                if (owner != null && owner.isFocusedState()) {
+                    owner.setFocusedState(false)
+                }
+                val tag = child.tagName.lowercase()
+                if (owner != null ||
+                    tag == "button" ||
+                    tag == "input" ||
+                    tag == "select" ||
+                    tag == "textarea" ||
+                    (tag == "a" && child.hasAttribute("href")) ||
+                    child.hasAttribute("tabindex")
+                ) {
+                    WebBrowserDomBridge.blurDomElement(child)
+                }
+                walk(child)
+            }
+        }
+        walk(root)
+    }
+
     override fun addChildNative(childImpl: NativeImpl<*>, index: Int) {
         val childDom = childImpl.nativeWidget as? WebDomElement ?: return
         nativeWidget.insertChildAt(index, childDom.resolveMountElement())

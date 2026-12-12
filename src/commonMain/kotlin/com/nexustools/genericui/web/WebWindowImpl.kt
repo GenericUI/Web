@@ -8,6 +8,9 @@ import com.nexustools.genericui.event.KeyEvent
 import com.nexustools.genericui.geometry.Size
 import com.nexustools.genericui.nativeimpl.shell.MenuBarNativeImpl
 import com.nexustools.genericui.nativeimpl.shell.WindowNativeImpl
+import com.nexustools.genericui.res.Resources
+import com.nexustools.genericui.resources.ResourceID
+import com.nexustools.genericui.resources.ResourceType
 import com.nexustools.genericui.window.TitleBar
 import com.nexustools.genericui.window.TitleCapabilities
 import com.nexustools.genericui.window.WindowAspectRatioHelper
@@ -62,6 +65,8 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
     )
 
     private var titleText: String = "GenericUI"
+    private var windowIconSpec: String? = null
+    private var windowIconResId: ResourceID? = null
     private var windowSize: Size = Size(
         WebBrowserDomBridge.getViewportWidth(1280),
         WebBrowserDomBridge.getViewportHeight(800)
@@ -87,15 +92,48 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
     val activeNavbar: WebNavbarImpl?
         get() = (explicitNavBarImpl as? WebNavbarImpl) ?: synthesizedTitleNavbar
 
-    private val menuSlot = WebDomElement("header").apply { classList.add("genericui-window-menubar-slot") }
-    private val navSlot = WebDomElement("nav").apply { classList.add("genericui-window-navbar-slot") }
+    var forceBrowserEnvironmentForTest: Boolean? = null
+    var browserViewportSizeProviderForTest: (() -> Size)? = null
+
+    internal fun isBrowserMainViewportWindow(): Boolean =
+        (forceBrowserEnvironmentForTest ?: WebBrowserDomBridge.isBrowserEnvironment) && !isNonMainModalWindow
+
+    fun handleBrowserViewportResize(w: Int, h: Int) {
+        if (!isNonMainModalWindow) {
+            val resolved = clampSizeForState(Size(w, h))
+            windowSize = resolved
+            nativeWidget.clientWidth = resolved.width
+            nativeWidget.clientHeight = resolved.height
+            if (resolved.width != lastNotifiedWidthPx || resolved.height != lastNotifiedHeightPx) {
+                lastNotifiedWidthPx = resolved.width
+                lastNotifiedHeightPx = resolved.height
+                onResizeListener?.invoke(currentWindowConfiguration(resolved.width, resolved.height))
+            }
+        }
+    }
+
+    private val menuSlot = WebDomElement("header").apply {
+        classList.add("genericui-window-menubar-slot")
+        style["flex"] = "0 0 auto"
+        style["width"] = "100%"
+    }
+    private val navSlot = WebDomElement("nav").apply {
+        classList.add("genericui-window-navbar-slot")
+        style["flex"] = "0 0 auto"
+        style["width"] = "100%"
+    }
     private val contentSlot = WebDomElement("main").apply {
         classList.add("genericui-window-content-slot")
+        style["flex"] = "1 1 0%"
+        style["min-height"] = "0"
         style["width"] = "100%"
-        style["height"] = "100%"
         style["position"] = "relative"
     }
-    private val bottomNavSlot = WebDomElement("footer").apply { classList.add("genericui-window-bottomnav-slot") }
+    private val bottomNavSlot = WebDomElement("footer").apply {
+        classList.add("genericui-window-bottomnav-slot")
+        style["flex"] = "0 0 auto"
+        style["width"] = "100%"
+    }
 
     // Bootstrap modal wrapper elements used when this window is a non-main / tool-modal window
     private var isNonMainModalWindow: Boolean = false
@@ -162,17 +200,7 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
             bringToFront()
         }
         WebBrowserDomBridge.registerWindowResize { w, h ->
-            if (!isNonMainModalWindow) {
-                val resolved = clampSizeForState(Size(w, h))
-                windowSize = resolved
-                nativeWidget.clientWidth = resolved.width
-                nativeWidget.clientHeight = resolved.height
-                if (resolved.width != lastNotifiedWidthPx || resolved.height != lastNotifiedHeightPx) {
-                    lastNotifiedWidthPx = resolved.width
-                    lastNotifiedHeightPx = resolved.height
-                    onResizeListener?.invoke(currentWindowConfiguration(resolved.width, resolved.height))
-                }
-            }
+            handleBrowserViewportResize(w, h)
         }
         WebBrowserDomBridge.registerFullscreenChange { isBrowserFullscreen ->
             if (!isBrowserFullscreen && fullscreenFlag) {
@@ -294,8 +322,9 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
 
     internal fun notifyPostLayoutResize() {
         if (isNonMainModalWindow) return
-        val vw = WebBrowserDomBridge.getViewportWidth(windowSize.width)
-        val vh = WebBrowserDomBridge.getViewportHeight(windowSize.height)
+        val testSize = browserViewportSizeProviderForTest?.invoke()
+        val vw = testSize?.width ?: WebBrowserDomBridge.getViewportWidth(windowSize.width)
+        val vh = testSize?.height ?: WebBrowserDomBridge.getViewportHeight(windowSize.height)
         val resolved = clampSizeForState(Size(vw, vh))
         windowSize = resolved
         nativeWidget.clientWidth = resolved.width
@@ -376,6 +405,57 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
 
     override fun getTitle(): String = titleText
 
+    override fun setWindowIcon(iconPathOrSvg: String?) {
+        if (iconPathOrSvg != windowIconResId?.canonicalRelativePath) {
+            windowIconResId = null
+        }
+        windowIconSpec = iconPathOrSvg
+        if (iconPathOrSvg != null) {
+            nativeWidget.setAttribute("data-window-icon", iconPathOrSvg)
+        } else {
+            nativeWidget.removeAttribute("data-window-icon")
+        }
+        if (!isNonMainModalWindow && titleBarInstructions != null) {
+            rebuildWebWindowChrome()
+        }
+    }
+
+    override fun setWindowIconResource(resId: ResourceID?) {
+        windowIconResId = resId
+        val pathSpec = resId?.canonicalRelativePath?.takeIf { it.isNotBlank() }
+            ?: resId?.name?.takeIf { it.isNotBlank() }
+        windowIconSpec = pathSpec
+        if (pathSpec != null) {
+            nativeWidget.setAttribute("data-window-icon", pathSpec)
+        } else {
+            nativeWidget.removeAttribute("data-window-icon")
+        }
+        if (!isNonMainModalWindow && titleBarInstructions != null) {
+            rebuildWebWindowChrome()
+        }
+    }
+
+    private fun resolveWindowIconUrl(rawIcon: String, resId: ResourceID?): String? {
+        if (resId != null) {
+            val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+            if (resolved.isNotEmpty()) return resolved
+        }
+        val trimmed = rawIcon.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("res://", ignoreCase = true)) {
+            Resources.activeTable.findResourceId(trimmed)?.let { id ->
+                val resolved = WebResourceResolverImpl.resolveResourceUrl(id).trim()
+                if (resolved.isNotEmpty()) return resolved
+            }
+            return WebBrowserDomBridge.getPreloadedImageUrl(trimmed)
+                ?: WebBrowserDomBridge.getPreloadedResourceUrl(trimmed)
+                ?: WebBrowserDomBridge.getPreloadedResourceDataUrl(trimmed)
+        }
+        return WebBrowserDomBridge.getPreloadedImageUrl(trimmed)
+            ?: WebBrowserDomBridge.getPreloadedResourceUrl(trimmed)
+            ?: trimmed
+    }
+
     private fun isWindowedNormal(): Boolean =
         !fullscreenFlag && windowState == WindowState.NORMAL
 
@@ -395,6 +475,9 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
     }
 
     private fun clampSizeForState(size: Size): Size {
+        if (isBrowserMainViewportWindow()) {
+            return size
+        }
         val ratio = aspectRatioValue
         val min = minWindowSize
         return if (ratio != null && isWindowedNormal()) {
@@ -449,9 +532,11 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
         if (minSize != null) {
             nativeWidget.setAttribute("data-min-width", minSize.width.toString())
             nativeWidget.setAttribute("data-min-height", minSize.height.toString())
-            val adjusted = clampSizeForState(windowSize)
-            if (adjusted != windowSize) {
-                setWindowSize(adjusted)
+            if (!isBrowserMainViewportWindow()) {
+                val adjusted = clampSizeForState(windowSize)
+                if (adjusted != windowSize) {
+                    setWindowSize(adjusted)
+                }
             }
         } else {
             nativeWidget.removeAttribute("data-min-width")
@@ -680,9 +765,17 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
             navDom.style.remove("min-height")
         }
 
-        val hasIcon = nonNullTb.showWindowIcon && !nonNullTb.iconPath.isNullOrBlank()
+        val rawIconPath = nonNullTb.iconPath?.takeIf { it.isNotBlank() }
+            ?: windowIconResId?.canonicalRelativePath
+            ?: windowIconSpec?.takeIf { it.isNotBlank() }
+        val hasIcon = nonNullTb.showWindowIcon && !rawIconPath.isNullOrBlank()
+        val resolvedIconSrc = if (hasIcon) {
+            resolveWindowIconUrl(rawIconPath!!, windowIconResId)
+        } else {
+            null
+        }
         if (hasIcon) {
-            navDom.setAttribute("data-brand-icon", nonNullTb.iconPath!!)
+            navDom.setAttribute("data-brand-icon", resolvedIconSrc ?: rawIconPath!!)
         } else {
             navDom.removeAttribute("data-brand-icon")
         }
@@ -692,15 +785,21 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
                 classList.addAll(listOf("navbar-brand", "d-flex", "align-items-center", "me-2"))
                 setAttribute("data-navbar-placement", "left")
             }
-            if (hasIcon) {
+            if (hasIcon && !resolvedIconSrc.isNullOrBlank()) {
                 val iconEl = WebDomElement("img").apply {
                     classList.addAll(listOf("navbar-brand-icon", "me-2"))
-                    setAttribute("src", nonNullTb.iconPath!!)
+                    setAttribute("src", resolvedIconSrc)
                     setAttribute("alt", "")
                 }
                 brandEl.appendChild(iconEl)
-            }
-            if (effectiveTitle.isNotEmpty()) {
+                if (effectiveTitle.isNotEmpty()) {
+                    val titleEl = WebDomElement("span").apply {
+                        classList.add("navbar-brand-title")
+                        textContent = effectiveTitle
+                    }
+                    brandEl.appendChild(titleEl)
+                }
+            } else if (effectiveTitle.isNotEmpty()) {
                 brandEl.textContent = effectiveTitle
             }
             navDom.appendChild(brandEl)
@@ -776,10 +875,17 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
         if (!isNonMainModalWindow && (titleBarInstructions != null || menuBarImpl != null)) {
             rebuildWebWindowChrome()
         }
-        val vw = WebBrowserDomBridge.getViewportWidth(windowSize.width)
-        val vh = WebBrowserDomBridge.getViewportHeight(windowSize.height)
+        val testSize = browserViewportSizeProviderForTest?.invoke()
+        val vw = testSize?.width ?: WebBrowserDomBridge.getViewportWidth(windowSize.width)
+        val vh = testSize?.height ?: WebBrowserDomBridge.getViewportHeight(windowSize.height)
         if (!isNonMainModalWindow) {
-            val targetBase = if (explicitWindowSizeSet) windowSize else Size(vw, vh)
+            val targetBase = if (isBrowserMainViewportWindow()) {
+                Size(vw, vh)
+            } else if (explicitWindowSizeSet) {
+                windowSize
+            } else {
+                Size(vw, vh)
+            }
             val resolved = clampSizeForState(targetBase)
             windowSize = resolved
             nativeWidget.clientWidth = resolved.width

@@ -185,10 +185,13 @@ class WebTabContainerImpl : WebBaseContainerNativeImpl("genericui:tabcontainer",
         }
         webTab?.buttonElement?.addEventListener("click") {
             webTab.setSelectedNative(false)
-            webTab.dispatchClick()
-            val currentIdx = tabImpls.indexOf(tabImpl)
-            if (currentIdx >= 0) {
-                onTabSelectedListener?.invoke(currentIdx)
+            if (webTab.hasClickListener()) {
+                webTab.dispatchClick()
+            } else {
+                val currentIdx = tabImpls.indexOf(tabImpl)
+                if (currentIdx >= 0) {
+                    onTabSelectedListener?.invoke(currentIdx)
+                }
             }
         }
         syncPaneDomVisibility()
@@ -273,10 +276,12 @@ class WebTabContainerImpl : WebBaseContainerNativeImpl("genericui:tabcontainer",
         if (fullWidth) {
             navListElement.classList.add("nav-fill")
             navListElement.classList.add("nav-justified")
+            navListElement.classList.add("flex-nowrap")
             nativeWidget.setAttribute("data-full-width-tabs", "true")
         } else {
             navListElement.classList.remove("nav-fill")
             navListElement.classList.remove("nav-justified")
+            navListElement.classList.remove("flex-nowrap")
             nativeWidget.removeAttribute("data-full-width-tabs")
         }
     }

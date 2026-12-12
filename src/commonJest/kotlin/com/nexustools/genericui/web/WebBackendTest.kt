@@ -11,7 +11,9 @@ import com.nexustools.genericui.component.layout.HybridSplitNavigationContainer
 import com.nexustools.genericui.component.layout.LayeredContainer
 import com.nexustools.genericui.component.layout.styled.StyledContainer
 import com.nexustools.genericui.component.shell.Window
+import com.nexustools.genericui.component.tabs.ButtonTab
 import com.nexustools.genericui.component.tabs.TabContainer
+import com.nexustools.genericui.component.tabs.TabIconPlacement
 import com.nexustools.genericui.component.tabs.TabPosition
 import com.nexustools.genericui.core.GenericUI
 import com.nexustools.genericui.enums.bootstrap.BootstrapAspectRatio
@@ -501,8 +503,9 @@ val webBackendSuite: JestSuiteNode = jestSuite("WebBackendTest") {
         expect(dialog.isVisible()).toBe(true)
         expect(dialog.backdropElement.style["backdrop-filter"]).toEqual("blur(6px)")
         expect(dialog.backdropElement.style["-webkit-backdrop-filter"]).toEqual("blur(6px)")
-        expect(dialog.nativeWidget.style["backdrop-filter"]).toEqual("blur(6px)")
-        expect(dialog.nativeWidget.style["-webkit-backdrop-filter"]).toEqual("blur(6px)")
+        expect(dialog.nativeWidget.style["backdrop-filter"]).toBeNull()
+        expect(dialog.nativeWidget.style["-webkit-backdrop-filter"]).toBeNull()
+        expect(dialog.nativeWidget.style["background-color"]).toEqual("transparent")
 
         // Clicking inside modalDialog should NOT dismiss the dialog
         dialog.nativeWidget.dispatchFromBrowser("click", dialog.modalBody)
@@ -787,5 +790,55 @@ val webBackendSuite: JestSuiteNode = jestSuite("WebBackendTest") {
         expect(boxImpl.nativeWidget.getStyle("-webkit-backdrop-filter")).toEqual("blur(10px)")
         expect(boxImpl.nativeWidget.getStyle("transform")).toEqual("translateZ(0)")
 
+    }
+
+    it("testButtonTabFiresOnceAndTabIconsUseCenteredFlexAndDefaultCssRules") {
+        val prevFactory = GenericUI.activeFactory
+        val factory = WebNativeFactory()
+        GenericUI.activeFactory = factory
+        try {
+            val container = TabContainer()
+            val regularTab = com.nexustools.genericui.component.tabs.Tab(
+                tabId = "queue",
+                title = "Queue",
+                icon = "<svg viewBox=\"0 0 16 16\"></svg>",
+                iconPlacement = TabIconPlacement.START
+            )
+            container.addTab(regularTab, com.nexustools.genericui.component.typography.Text("Queue"))
+
+            var musicClicks = 0
+            val musicTab = ButtonTab("Music", id = "music", icon = "<svg viewBox=\"0 0 16 16\"></svg>") {
+                musicClicks++
+            }
+            musicTab.iconPlacement = TabIconPlacement.TOP
+            container.addButtonTab(musicTab)
+
+            container.ensureNativeImpl()
+            val regularWebTab = regularTab.nativeImpl as WebTabImpl
+            val musicWebTab = musicTab.nativeImpl as WebTabImpl
+
+            expect(regularWebTab.buttonElement.classList.contains("d-inline-flex")).toBe(true)
+            expect(regularWebTab.buttonElement.classList.contains("align-items-center")).toBe(true)
+            expect(regularWebTab.buttonElement.classList.contains("justify-content-center")).toBe(true)
+
+            expect(musicWebTab.buttonElement.classList.contains("d-flex")).toBe(true)
+            expect(musicWebTab.buttonElement.classList.contains("flex-column")).toBe(true)
+            expect(musicWebTab.buttonElement.classList.contains("align-items-center")).toBe(true)
+            expect(musicWebTab.buttonElement.classList.contains("justify-content-center")).toBe(true)
+
+            expect(musicWebTab.hasClickListener()).toBe(true)
+            musicWebTab.buttonElement.click()
+            expect(musicClicks).toEqual(1)
+
+            // Simulated bubble click on nativeWidget must NOT double-fire tabClickAction
+            musicWebTab.nativeWidget.click()
+            expect(musicClicks).toEqual(1)
+
+            expect(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains(".styled-slider-knob")).toBe(true)
+            expect(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains(".pip-content-slot > *")).toBe(true)
+            expect(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains(".nav-link .tab-icon > svg")).toBe(true)
+        } finally {
+            GenericUI.activeFactory = prevFactory
+        }
     }
 }

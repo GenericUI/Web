@@ -7,7 +7,17 @@
     global.__GENERICUI_LOADER_ACTIVE__ = true;
 
     const setTheme = (theme) => {
-        document.documentElement.setAttribute('data-bs-theme', theme);
+        var doc = global.document;
+        if (!doc || !doc.documentElement) return;
+        var root = doc.documentElement;
+        root.setAttribute('data-bs-theme', theme);
+        if (root.classList) {
+            root.classList.toggle('bs-theme-dark', theme === 'dark');
+            root.classList.toggle('bs-theme-light', theme === 'light');
+        }
+        if (root.style) {
+            root.style.colorScheme = (theme === 'dark' || theme === 'light') ? theme : '';
+        }
     };
     global.setTheme = setTheme;
 
@@ -1026,7 +1036,10 @@
             case "svg":
                 return "image/svg+xml";
             case "ico":
+            case "cur":
                 return "image/x-icon";
+            case "bmp":
+                return "image/bmp";
             case "woff2":
                 return "font/woff2";
             case "woff":
@@ -1048,10 +1061,19 @@
                 return "audio/wav";
             case "ogg":
                 return "audio/ogg";
+            case "opus":
+                return "audio/opus";
+            case "flac":
+                return "audio/flac";
+            case "m4a":
+                return "audio/mp4";
             case "mp4":
+            case "m4v":
                 return "video/mp4";
             case "webm":
                 return "video/webm";
+            case "mkv":
+                return "video/x-matroska";
         }
         var t = String(resourceType || "").toLowerCase();
         if (t === "style" || t === "styles" || t === "stylesheet" || t === "css") {
@@ -1112,7 +1134,7 @@
         return stem || String(id || "");
     }
 
-    function registerNameKeysInStore(store, type, name, record) {
+    function registerNameKeysInStore(store, type, name, record, onlyIfAbsent) {
         if (!name) {
             return;
         }
@@ -1121,24 +1143,118 @@
         if (underscored !== name) {
             variants.push(underscored);
         }
+        function putKey(k) {
+            if (!k) return;
+            if (!onlyIfAbsent || !store[k]) {
+                store[k] = record;
+            }
+        }
         for (var i = 0; i < variants.length; i++) {
             var n = variants[i];
-            store[n] = record;
+            putKey(n);
             if (type) {
-                store[type + "/" + n] = record;
-                store["res://" + type + "/" + n] = record;
-                store["@" + type + "/" + n] = record;
+                putKey(type + "/" + n);
+                putKey("res://" + type + "/" + n);
+                putKey("@" + type + "/" + n);
                 if (type === "style" || type === "styles") {
-                    store["style/" + n] = record;
-                    store["res://style/" + n] = record;
-                    store["@style/" + n] = record;
-                    store["styles/" + n] = record;
-                    store["res://styles/" + n] = record;
-                    store["@styles/" + n] = record;
-                    store["styles/" + n + ".css"] = record;
+                    putKey("style/" + n);
+                    putKey("res://style/" + n);
+                    putKey("@style/" + n);
+                    putKey("styles/" + n);
+                    putKey("res://styles/" + n);
+                    putKey("@styles/" + n);
+                    putKey("styles/" + n + ".css");
                 }
             }
         }
+    }
+
+    function stripQueryAndHash(urlOrPath) {
+        return String(urlOrPath || "").split("?")[0].split("#")[0];
+    }
+
+    function computeCanonicalStem(cleanPath) {
+        if (!cleanPath) {
+            return "";
+        }
+        var lastSlash = cleanPath.lastIndexOf("/");
+        var lastDot = cleanPath.lastIndexOf(".");
+        return lastDot > lastSlash ? cleanPath.substring(0, lastDot) : cleanPath;
+    }
+
+    function putIfAbsent(store, key, record) {
+        if (key && !store[key]) {
+            store[key] = record;
+        }
+    }
+
+    function registerUrlRecordKeysInStore(store, entry, hashedUrl, resolvedUrl, record) {
+        if (!store || !record) {
+            return;
+        }
+        var id = entry && entry.id != null ? String(entry.id) : (entry && entry.resourceId != null ? String(entry.resourceId) : "");
+        var path = (entry && (entry.path || entry.url || entry.src || entry.href)) ? String(entry.path || entry.url || entry.src || entry.href) : "";
+        var type = (entry && (entry.type || entry.resourceType)) ? String(entry.type || entry.resourceType) : inferResourceType(path);
+        var name = (entry && entry.name) ? String(entry.name) : inferResourceName(path, id);
+
+        if (resolvedUrl) {
+            store[resolvedUrl] = record;
+        }
+        if (hashedUrl) {
+            store[hashedUrl] = record;
+        }
+        if (id) {
+            store[id] = record;
+            store["res://" + id] = record;
+        }
+        if (path) {
+            store[path] = record;
+            var cleanPath = stripQueryAndHash(path).replace(/^\.?\//, "");
+            if (cleanPath) {
+                store[cleanPath] = record;
+                store["res://" + cleanPath] = record;
+                var canonicalStem = computeCanonicalStem(cleanPath);
+                if (canonicalStem) {
+                    store[canonicalStem] = record;
+                    store["res://" + canonicalStem] = record;
+                }
+                if (cleanPath.indexOf("app/") !== 0 && cleanPath.indexOf("gui/") !== 0 && cleanPath.indexOf("res/") !== 0) {
+                    putIfAbsent(store, "app/" + cleanPath, record);
+                } else {
+                    var strippedScoped = cleanPath.substring(4);
+                    if (strippedScoped) {
+                        putIfAbsent(store, strippedScoped, record);
+                        putIfAbsent(store, "res://" + strippedScoped, record);
+                    }
+                }
+                var lastSlashIdx = cleanPath.lastIndexOf("/");
+                var fileName = lastSlashIdx >= 0 ? cleanPath.substring(lastSlashIdx + 1) : cleanPath;
+                if (fileName) {
+                    putIfAbsent(store, fileName, record);
+                    putIfAbsent(store, "app/" + fileName, record);
+                    putIfAbsent(store, "drawable/" + fileName, record);
+                    putIfAbsent(store, "res://drawable/" + fileName, record);
+                }
+                var relForIdent = cleanPath
+                    .replace(/^(?:app|res|gui)\//i, "")
+                    .replace(/^ext\/[^\/]+\/[^\/]+\//i, "")
+                    .replace(/^(?:drawable|mipmap|icons|images)\//i, "");
+                if (relForIdent && relForIdent.indexOf("/") !== -1) {
+                    var relNoExt = relForIdent.replace(/\.[^.\/]+$/, "");
+                    var subdirIdent = relNoExt
+                        .replace(/[-.\s\/]+/g, "_")
+                        .replace(/[^A-Za-z0-9_]/g, "")
+                        .toLowerCase();
+                    if (subdirIdent) {
+                        registerNameKeysInStore(store, type, subdirIdent, record, true);
+                    }
+                }
+                if (/\.scss$/i.test(cleanPath)) {
+                    putIfAbsent(store, cleanPath.replace(/\.scss$/i, ".css"), record);
+                }
+            }
+        }
+        registerNameKeysInStore(store, type, name, record, Boolean(path));
     }
 
     function applyGenericUiResourcesCatalog(jsonText) {
@@ -1159,26 +1275,51 @@
             if (drawables && typeof drawables === "object") {
                 var keys = Object.keys(drawables);
                 for (var i = 0; i < keys.length; i++) {
-                    var resName = keys[i];
-                    var item = drawables[resName];
+                    var catalogKey = keys[i];
+                    var item = drawables[catalogKey];
                     if (item && typeof item === "object") {
-                        var itemPath = item.path ? String(item.path).replace(/^\.?\//, "") : "";
-                        var rec = (itemPath && (store[itemPath] || store["app/" + itemPath] || store["res/" + itemPath] || store["res://" + itemPath])) ||
-                            store["drawable/" + resName] ||
-                            store[resName];
+                        var itemPath = item.path
+                            ? String(item.path).replace(/^\.?\//, "")
+                            : (catalogKey.indexOf("/") !== -1 ? catalogKey.replace(/^\.?\//, "") : "");
+                        var itemName = item.name ? String(item.name) : inferResourceName(itemPath || catalogKey, item.id);
+                        var itemStem = computeCanonicalStem(itemPath);
+                        var rec = (itemPath && (store[itemPath] || store["res://" + itemPath])) ||
+                            (itemStem && (store[itemStem] || store["res://" + itemStem])) ||
+                            (itemPath && (store["app/" + itemPath] || store["res/" + itemPath])) ||
+                            store[catalogKey] ||
+                            (itemName ? (store["drawable/" + itemName] || store[itemName]) : null);
+                        if (!rec && itemPath) {
+                            rec = {
+                                kind: "deferred",
+                                id: item.id != null ? String(item.id) : "",
+                                type: "drawable",
+                                name: itemName,
+                                path: itemPath,
+                                url: resolveAbsoluteUrl(itemPath),
+                                relativeUrl: itemPath,
+                                mimeType: guessMimeType(itemPath, "drawable")
+                            };
+                        }
                         if (rec) {
                             if (item.id != null) {
-                                store[String(item.id)] = rec;
-                                store["res://" + String(item.id)] = rec;
+                                var numId = String(item.id);
+                                store[numId] = rec;
+                                store["res://" + numId] = rec;
                             }
                             if (itemPath) {
                                 store[itemPath] = rec;
                                 store["res://" + itemPath] = rec;
+                                if (itemStem) {
+                                    store[itemStem] = rec;
+                                    store["res://" + itemStem] = rec;
+                                }
                                 if (itemPath.indexOf("app/") !== 0 && itemPath.indexOf("gui/") !== 0 && itemPath.indexOf("res/") !== 0) {
-                                    store["app/" + itemPath] = rec;
+                                    putIfAbsent(store, "app/" + itemPath, rec);
                                 }
                             }
-                            registerNameKeysInStore(store, "drawable", resName, rec);
+                            if (itemName) {
+                                registerNameKeysInStore(store, "drawable", itemName, rec, true);
+                            }
                         }
                     }
                 }
@@ -1267,22 +1408,27 @@
             var cleanPath = path.replace(/^\.?\//, "").split("?")[0];
             store[cleanPath] = record;
             store["res://" + cleanPath] = record;
+            var canonicalStem = computeCanonicalStem(cleanPath);
+            if (canonicalStem) {
+                store[canonicalStem] = record;
+                store["res://" + canonicalStem] = record;
+            }
             if (cleanPath.indexOf("app/") !== 0 && cleanPath.indexOf("gui/") !== 0 && cleanPath.indexOf("res/") !== 0) {
-                store["app/" + cleanPath] = record;
+                putIfAbsent(store, "app/" + cleanPath, record);
             }
             var lastSlashIdx = cleanPath.lastIndexOf("/");
             var fileName = lastSlashIdx >= 0 ? cleanPath.substring(lastSlashIdx + 1) : cleanPath;
             if (fileName) {
-                if (!store[fileName]) store[fileName] = record;
-                if (!store["app/" + fileName]) store["app/" + fileName] = record;
-                if (!store["drawable/" + fileName]) store["drawable/" + fileName] = record;
-                if (!store["res://drawable/" + fileName]) store["res://drawable/" + fileName] = record;
+                putIfAbsent(store, fileName, record);
+                putIfAbsent(store, "app/" + fileName, record);
+                putIfAbsent(store, "drawable/" + fileName, record);
+                putIfAbsent(store, "res://drawable/" + fileName, record);
             }
             if (cleanPath.indexOf("app/") === 0 || cleanPath.indexOf("gui/") === 0 || cleanPath.indexOf("res/") === 0) {
                 var strippedScoped = cleanPath.substring(4);
                 if (strippedScoped) {
-                    store[strippedScoped] = record;
-                    store["res://" + strippedScoped] = record;
+                    putIfAbsent(store, strippedScoped, record);
+                    putIfAbsent(store, "res://" + strippedScoped, record);
                 }
             }
             var relForIdent = cleanPath
@@ -1296,14 +1442,14 @@
                     .replace(/[^A-Za-z0-9_]/g, "")
                     .toLowerCase();
                 if (subdirIdent) {
-                    registerNameKeysInStore(store, type, subdirIdent, record);
+                    registerNameKeysInStore(store, type, subdirIdent, record, true);
                 }
             }
             if (/\.scss$/i.test(cleanPath)) {
-                store[cleanPath.replace(/\.scss$/i, ".css")] = record;
+                putIfAbsent(store, cleanPath.replace(/\.scss$/i, ".css"), record);
             }
         }
-        registerNameKeysInStore(store, type, name, record);
+        registerNameKeysInStore(store, type, name, record, Boolean(path));
 
         if (text && (name === "genericui-resources" || /genericui-resources\.json$/i.test(path))) {
             applyGenericUiResourcesCatalog(text);
@@ -1316,8 +1462,9 @@
         if (!record || !record.mimeType || record.mimeType.indexOf("image/") !== 0 || !record.dataUrl || typeof global.Image !== "function") {
             return Promise.resolve(record);
         }
-        if (record.imageElement && record.imageElement.complete && record.imageElement.naturalWidth > 0) {
-            record.naturalWidth = record.imageElement.naturalWidth;
+        if (record.imageElement && record.imageElement.complete) {
+            record.loaded = true;
+            record.naturalWidth = record.imageElement.naturalWidth || 0;
             record.naturalHeight = record.imageElement.naturalHeight || 0;
             return Promise.resolve(record);
         }
@@ -1344,6 +1491,7 @@
                 if (timer !== null && typeof global.clearTimeout === "function") {
                     global.clearTimeout(timer);
                 }
+                record.loaded = true;
                 record.naturalWidth = img.naturalWidth || 0;
                 record.naturalHeight = img.naturalHeight || 0;
                 resolve(record);
@@ -1365,7 +1513,7 @@
             if (!img.src) {
                 img.src = record.dataUrl;
             }
-            if (img.complete && img.naturalWidth > 0) {
+            if (img.complete) {
                 if (typeof img.decode === "function") {
                     try {
                         var dp = img.decode();
@@ -1429,14 +1577,16 @@
             var drawableList = [];
             var dKeys = Object.keys(manifestData.drawables);
             for (var d = 0; d < dKeys.length; d++) {
-                var dName = dKeys[d];
-                var dItem = manifestData.drawables[dName];
+                var dKey = dKeys[d];
+                var dItem = manifestData.drawables[dKey];
                 if (dItem && dItem.path) {
+                    var dName = dItem.name ? String(dItem.name) : inferResourceName(dItem.path, dItem.id);
                     drawableList.push({
-                        id: dItem.id != null ? String(dItem.id) : ("drawable/" + dName),
+                        id: dItem.id != null ? String(dItem.id) : dKey,
                         type: "drawable",
                         name: dName,
-                        path: dItem.path
+                        path: dItem.path,
+                        preloadMode: "image"
                     });
                 }
             }
@@ -1468,6 +1618,33 @@
         return /\.php$/i.test(clean) ||
             /\.map$/i.test(clean) ||
             /\.s[ac]ss$/i.test(clean);
+    }
+
+    function resolveEntryPreloadMode(item) {
+        if (!item) {
+            return "none";
+        }
+        if (item.bytes instanceof Uint8Array || Array.isArray(item.bytes) ||
+            (typeof item.dataUrl === "string" && item.dataUrl.indexOf("data:") === 0) ||
+            (typeof item.base64 === "string" && item.base64.length > 0) ||
+            typeof item.text === "string"
+        ) {
+            return "inline";
+        }
+        var explicitMode = item.preloadMode ? String(item.preloadMode).toLowerCase() : "";
+        if (explicitMode === "image" || explicitMode === "active-link" || explicitMode === "preload-link" || explicitMode === "none") {
+            return explicitMode;
+        }
+        var itemType = String(item.type || item.resourceType || "").toLowerCase();
+        var targetPath = item.path || item.url || item.src || item.href || "";
+        var mimeType = String(item.mimeType || item.contentType || guessMimeType(targetPath || item.name, itemType)).toLowerCase();
+        if (mimeType.indexOf("image/") === 0 || itemType === "drawable" || itemType === "images" || itemType === "image") {
+            return "image";
+        }
+        if (mimeType === "text/css" || itemType === "style" || itemType === "styles") {
+            return "preload-link";
+        }
+        return "none";
     }
 
     function filterManifestEntries(entries, config) {
@@ -1504,7 +1681,10 @@
             if (targetPath && shouldSkipManifestResourcePath(targetPath) && !item.bytes && !item.dataUrl && !item.base64 && typeof item.text !== "string") {
                 continue;
             }
-            state.resourceBytes += itemSize;
+            var mode = resolveEntryPreloadMode(item);
+            if (mode !== "none") {
+                state.resourceBytes += itemSize;
+            }
             filtered.push(item);
         }
         var wasmSupported = state.wasmSupported !== null ? state.wasmSupported : detectWasmSupport();
@@ -1512,6 +1692,91 @@
         var appBundleBytes = useWasm ? (state.wasmBinaryBytes + state.wasmJsBytes) : state.jsIrBytes;
         state.totalBytes = state.resourceBytes + appBundleBytes;
         return filtered;
+    }
+
+    function fetchResourcesCatalogIfNeeded() {
+        if (state.pendingResourcesCatalog || typeof global.fetch !== "function") {
+            return Promise.resolve(state.pendingResourcesCatalog || null);
+        }
+        return global.fetch("./gui/genericui-resources.json", { credentials: "same-origin" })
+            .then(function (resp) {
+                if (!resp || !resp.ok) {
+                    return null;
+                }
+                return resp.text();
+            })
+            .then(function (text) {
+                if (text && text.replace(/^\s+|\s+$/g, "")) {
+                    applyGenericUiResourcesCatalog(text);
+                }
+                return state.pendingResourcesCatalog || null;
+            })
+            .catch(function () {
+                return null;
+            });
+    }
+
+    function endsWithString(str, suffix) {
+        if (!str || !suffix || str.length < suffix.length) {
+            return false;
+        }
+        return str.indexOf(suffix, str.length - suffix.length) !== -1;
+    }
+
+    function normalizeRelUrlForCompare(url) {
+        return stripQueryAndHash(url).replace(/^\.?\//, "").replace(/^\/+/, "");
+    }
+
+    function findMatchingHeadLink(doc, relValue, rawTargetUrl, hashedUrl) {
+        if (!doc || !doc.head || typeof doc.head.querySelectorAll !== "function") {
+            return null;
+        }
+        var targetNorm = normalizeRelUrlForCompare(rawTargetUrl || hashedUrl);
+        var absTarget = resolveAbsoluteUrl(hashedUrl || rawTargetUrl);
+        var absTargetBase = stripQueryAndHash(absTarget);
+        var links = doc.head.querySelectorAll('link[rel="' + relValue + '"]');
+        for (var i = 0; i < links.length; i++) {
+            var link = links[i];
+            if (!link) continue;
+            var hrefAttr = typeof link.getAttribute === "function" ? (link.getAttribute("href") || "") : (link.href || "");
+            var hrefProp = link.href || hrefAttr;
+            if (hrefAttr === hashedUrl || hrefAttr === rawTargetUrl || hrefProp === absTarget) {
+                return link;
+            }
+            var candBase = stripQueryAndHash(hrefProp);
+            var attrNorm = normalizeRelUrlForCompare(hrefAttr);
+            if (absTargetBase && candBase && candBase === absTargetBase) {
+                return link;
+            }
+            if (targetNorm && attrNorm && (attrNorm === targetNorm || endsWithString(attrNorm, "/" + targetNorm) || endsWithString(targetNorm, "/" + attrNorm))) {
+                return link;
+            }
+        }
+        return null;
+    }
+
+    function registerDeferredResourceEntry(entry, rawTargetUrl, hashedUrl, resolvedAbsoluteUrl) {
+        if (!global.__GENERICUI_PRELOADED_RESOURCES__) {
+            global.__GENERICUI_PRELOADED_RESOURCES__ = {};
+        }
+        var store = global.__GENERICUI_PRELOADED_RESOURCES__;
+        var id = entry && entry.id != null ? String(entry.id) : (entry && entry.resourceId != null ? String(entry.resourceId) : "");
+        var type = (entry && (entry.type || entry.resourceType)) ? String(entry.type || entry.resourceType) : inferResourceType(rawTargetUrl);
+        var name = (entry && entry.name) ? String(entry.name) : inferResourceName(rawTargetUrl, id);
+        var mimeType = (entry && (entry.mimeType || entry.contentType)) ? String(entry.mimeType || entry.contentType) : guessMimeType(rawTargetUrl || name, type);
+        var record = {
+            kind: "deferred",
+            id: id,
+            type: type,
+            name: name,
+            path: rawTargetUrl,
+            hash: entry && (entry.hash || entry.sha1 || entry.version) ? String(entry.hash || entry.sha1 || entry.version) : "",
+            url: resolvedAbsoluteUrl,
+            relativeUrl: hashedUrl,
+            mimeType: mimeType
+        };
+        registerUrlRecordKeysInStore(store, entry, hashedUrl, resolvedAbsoluteUrl, record);
+        return record;
     }
 
     function resolveManifestEntries(config) {
@@ -1577,6 +1842,10 @@
             updateProgress(maxPct, STATUS_LOADING_RESOURCES);
             return Promise.resolve(null);
         }
+        if (!global.__GENERICUI_PRELOADED_RESOURCES__) {
+            global.__GENERICUI_PRELOADED_RESOURCES__ = {};
+        }
+        var store = global.__GENERICUI_PRELOADED_RESOURCES__;
         var entrySize = (typeof entry.size === "number" && entry.size > 0) ? entry.size : 0;
         function advanceInlineBytes(bytesLen) {
             if (state.totalBytes > 0) {
@@ -1627,35 +1896,276 @@
             return Promise.resolve(recEmpty);
         }
         var entryHash = entry.hash || entry.sha1 || entry.version || "";
-        var targetUrl = buildHashedResourceUrl(rawTargetUrl, entryHash);
-        return downloadWithProgress(targetUrl, minPct, maxPct, STATUS_LOADING_RESOURCES, entrySize)
-            .then(function (downloadedBytes) {
-                return registerPreloadedResourceEntry(entry, downloadedBytes);
-            })
-            .then(preloadRecordImageElement)
-            .catch(function (err) {
-                if (config && config.requireResourceManifest === true) {
-                    throw err;
-                }
-                logDiagnostic("resource preload skipped for " + resolveAbsoluteUrl(targetUrl) + ": " + (err && err.message ? err.message : String(err)));
-                if (global.console && typeof global.console.warn === "function") {
-                    global.console.warn("[GenericUI Loader] Failed to preload resource " + resolveAbsoluteUrl(targetUrl) + "\n" + formatErrorDetails(err).stack, err);
-                }
+        var hashedUrl = buildHashedResourceUrl(rawTargetUrl, entryHash);
+        var resolvedAbsoluteUrl = resolveAbsoluteUrl(hashedUrl);
+        var id = entry.id != null ? String(entry.id) : (entry.resourceId != null ? String(entry.resourceId) : "");
+        var type = (entry.type || entry.resourceType) ? String(entry.type || entry.resourceType) : inferResourceType(rawTargetUrl);
+        var name = entry.name ? String(entry.name) : inferResourceName(rawTargetUrl, id);
+        var mimeType = (entry.mimeType || entry.contentType) ? String(entry.mimeType || entry.contentType) : guessMimeType(rawTargetUrl || name, type);
+        var mode = resolveEntryPreloadMode(entry);
+
+        if (mode === "none") {
+            return Promise.resolve(registerDeferredResourceEntry(entry, rawTargetUrl, hashedUrl, resolvedAbsoluteUrl));
+        }
+
+        if (mode === "image") {
+            var imgRecord = {
+                kind: "image",
+                id: id,
+                type: type,
+                name: name,
+                path: rawTargetUrl,
+                hash: entryHash,
+                url: resolvedAbsoluteUrl,
+                relativeUrl: hashedUrl,
+                imageElement: null,
+                loaded: false,
+                naturalWidth: 0,
+                naturalHeight: 0,
+                mimeType: mimeType
+            };
+            registerUrlRecordKeysInStore(store, entry, hashedUrl, resolvedAbsoluteUrl, imgRecord);
+            if (typeof global.Image !== "function") {
                 advanceInlineBytes(0);
-                return null;
+                return Promise.resolve(imgRecord);
+            }
+            return new Promise(function (resolve) {
+                var img = new global.Image();
+                img.decoding = "async";
+                imgRecord.imageElement = img;
+                var settled = false;
+                var timer = typeof global.setTimeout === "function"
+                    ? global.setTimeout(function () {
+                        if (!settled) {
+                            settled = true;
+                            imgRecord.loaded = false;
+                            logDiagnostic("image preload timed out for " + resolvedAbsoluteUrl);
+                            advanceInlineBytes(0);
+                            resolve(imgRecord);
+                        }
+                    }, 8000)
+                    : null;
+                function finishImage(isLoaded) {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    if (timer !== null && typeof global.clearTimeout === "function") {
+                        global.clearTimeout(timer);
+                    }
+                    imgRecord.url = img.src || resolvedAbsoluteUrl;
+                    imgRecord.loaded = isLoaded;
+                    imgRecord.naturalWidth = img.naturalWidth || 0;
+                    imgRecord.naturalHeight = img.naturalHeight || 0;
+                    registerUrlRecordKeysInStore(store, entry, hashedUrl, imgRecord.url, imgRecord);
+                    advanceInlineBytes(0);
+                    resolve(imgRecord);
+                }
+                img.onload = function () {
+                    if (typeof img.decode === "function") {
+                        try {
+                            var decPromise = img.decode();
+                            if (decPromise && typeof decPromise.then === "function") {
+                                decPromise.then(function () { finishImage(true); }, function () { finishImage(true); });
+                                return;
+                            }
+                        } catch (decErr) {
+                        }
+                    }
+                    finishImage(true);
+                };
+                img.onerror = function () {
+                    logDiagnostic("image preload error for " + resolvedAbsoluteUrl);
+                    finishImage(false);
+                };
+                img.src = hashedUrl;
+                if (img.complete) {
+                    if (typeof img.decode === "function") {
+                        try {
+                            var syncDec = img.decode();
+                            if (syncDec && typeof syncDec.then === "function") {
+                                syncDec.then(function () { finishImage(true); }, function () { finishImage(true); });
+                                return;
+                            }
+                        } catch (syncDecErr) {
+                        }
+                    }
+                    finishImage(true);
+                }
             });
+        }
+
+        if (mode === "active-link") {
+            var els = getDomElements();
+            var existingLink = findMatchingHeadLink(els.doc, "stylesheet", rawTargetUrl, hashedUrl);
+            var activeStyleRecord = {
+                kind: "style",
+                id: id,
+                type: type,
+                name: name,
+                path: rawTargetUrl,
+                hash: entryHash,
+                url: (existingLink && existingLink.href) ? existingLink.href : resolvedAbsoluteUrl,
+                relativeUrl: hashedUrl,
+                linkElement: existingLink || null,
+                loaded: true,
+                mimeType: "text/css"
+            };
+            registerUrlRecordKeysInStore(store, entry, hashedUrl, activeStyleRecord.url, activeStyleRecord);
+            if (!existingLink || existingLink.sheet) {
+                advanceInlineBytes(0);
+                return Promise.resolve(activeStyleRecord);
+            }
+            return new Promise(function (resolve) {
+                var settled = false;
+                var timer = typeof global.setTimeout === "function"
+                    ? global.setTimeout(function () {
+                        if (!settled) {
+                            settled = true;
+                            advanceInlineBytes(0);
+                            resolve(activeStyleRecord);
+                        }
+                    }, 8000)
+                    : null;
+                function finishLink(ok) {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    if (timer !== null && typeof global.clearTimeout === "function") {
+                        global.clearTimeout(timer);
+                    }
+                    activeStyleRecord.loaded = ok;
+                    activeStyleRecord.url = existingLink.href || resolvedAbsoluteUrl;
+                    registerUrlRecordKeysInStore(store, entry, hashedUrl, activeStyleRecord.url, activeStyleRecord);
+                    advanceInlineBytes(0);
+                    resolve(activeStyleRecord);
+                }
+                existingLink.addEventListener("load", function () { finishLink(true); }, { once: true });
+                existingLink.addEventListener("error", function () { finishLink(false); }, { once: true });
+                if (existingLink.sheet) {
+                    finishLink(true);
+                }
+            });
+        }
+
+        if (mode === "preload-link") {
+            var pEls = getDomElements();
+            var doc = pEls.doc;
+            var preloadRecord = {
+                kind: "style",
+                id: id,
+                type: type,
+                name: name,
+                path: rawTargetUrl,
+                hash: entryHash,
+                url: resolvedAbsoluteUrl,
+                relativeUrl: hashedUrl,
+                preloadLink: null,
+                loaded: false,
+                mimeType: "text/css"
+            };
+            registerUrlRecordKeysInStore(store, entry, hashedUrl, resolvedAbsoluteUrl, preloadRecord);
+            if (!doc || !doc.head || typeof doc.createElement !== "function") {
+                preloadRecord.loaded = true;
+                advanceInlineBytes(0);
+                return Promise.resolve(preloadRecord);
+            }
+            var existingPreload = findMatchingHeadLink(doc, "preload", rawTargetUrl, hashedUrl);
+            if (existingPreload) {
+                preloadRecord.preloadLink = existingPreload;
+                preloadRecord.url = existingPreload.href || resolvedAbsoluteUrl;
+                preloadRecord.loaded = true;
+                registerUrlRecordKeysInStore(store, entry, hashedUrl, preloadRecord.url, preloadRecord);
+                advanceInlineBytes(0);
+                return Promise.resolve(preloadRecord);
+            }
+            var preloadLink = doc.createElement("link");
+            preloadLink.setAttribute("rel", "preload");
+            preloadLink.setAttribute("as", "style");
+            preloadLink.setAttribute("href", hashedUrl);
+            preloadRecord.preloadLink = preloadLink;
+            return new Promise(function (resolve) {
+                var settled = false;
+                var timer = typeof global.setTimeout === "function"
+                    ? global.setTimeout(function () {
+                        if (!settled) {
+                            settled = true;
+                            preloadRecord.loaded = false;
+                            advanceInlineBytes(0);
+                            resolve(preloadRecord);
+                        }
+                    }, 8000)
+                    : null;
+                function finishPreload(ok) {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    if (timer !== null && typeof global.clearTimeout === "function") {
+                        global.clearTimeout(timer);
+                    }
+                    preloadRecord.loaded = ok;
+                    preloadRecord.url = preloadLink.href || resolvedAbsoluteUrl;
+                    registerUrlRecordKeysInStore(store, entry, hashedUrl, preloadRecord.url, preloadRecord);
+                    advanceInlineBytes(0);
+                    resolve(preloadRecord);
+                }
+                preloadLink.addEventListener("load", function () { finishPreload(true); }, { once: true });
+                preloadLink.addEventListener("error", function () { finishPreload(false); }, { once: true });
+                doc.head.appendChild(preloadLink);
+            });
+        }
+
+        advanceInlineBytes(0);
+        return Promise.resolve(null);
     }
 
     function preloadAllResources(config) {
         updateProgress(0, STATUS_LOADING_RESOURCES);
-        return resolveManifestEntries(config).then(function (entries) {
+        return Promise.all([
+            resolveManifestEntries(config),
+            fetchResourcesCatalogIfNeeded()
+        ]).then(function (results) {
+            var entries = results[0];
             if (!entries || entries.length === 0) {
+                if (state.pendingResourcesCatalog) {
+                    applyGenericUiResourcesCatalog(state.pendingResourcesCatalog);
+                }
                 if (state.totalBytes <= 0) {
                     updateProgress(50, STATUS_LOADING_RESOURCES);
                 }
                 return global.__GENERICUI_PRELOADED_RESOURCES__;
             }
-            var count = entries.length;
+            var preloadEntries = [];
+            for (var i = 0; i < entries.length; i++) {
+                var item = entries[i];
+                if (!item) continue;
+                var mode = resolveEntryPreloadMode(item);
+                if (mode === "none") {
+                    var rawUrl = item.path || item.url || item.src || item.href;
+                    if (rawUrl) {
+                        var h = item.hash || item.sha1 || item.version || "";
+                        var hUrl = buildHashedResourceUrl(rawUrl, h);
+                        registerDeferredResourceEntry(item, rawUrl, hUrl, resolveAbsoluteUrl(hUrl));
+                    }
+                } else {
+                    preloadEntries.push(item);
+                }
+            }
+            if (preloadEntries.length === 0) {
+                if (state.pendingResourcesCatalog) {
+                    applyGenericUiResourcesCatalog(state.pendingResourcesCatalog);
+                }
+                if (state.totalBytes <= 0) {
+                    updateProgress(50, STATUS_LOADING_RESOURCES);
+                } else {
+                    var onlyDeferredPct = Math.min(99, Math.round((state.loadedBytes / state.totalBytes) * 100));
+                    updateProgress(onlyDeferredPct, STATUS_LOADING_RESOURCES);
+                }
+                return global.__GENERICUI_PRELOADED_RESOURCES__;
+            }
+            var count = preloadEntries.length;
             var nextIndex = 0;
             var completed = 0;
             var concurrency = Math.max(1, Math.min(6, count));
@@ -1664,7 +2174,7 @@
                 if (nextIndex >= count) {
                     return Promise.resolve();
                 }
-                var item = entries[nextIndex++];
+                var item = preloadEntries[nextIndex++];
                 return preloadSingleResource(item, 5, 5, config).then(function () {
                     completed++;
                     if (state.totalBytes <= 0) {
@@ -1727,18 +2237,6 @@
                         logDiagnostic(label + " " + (res.url || resolveAbsoluteUrl(reqUrl)) + " -> " + res.status + " " + (res.statusText || "") + " (" + (res.headers ? res.headers.get("Content-Type") : "?") + ")");
                     }
                     return res;
-                }
-                if (isWasmRequest && reqFile && reqClean.indexOf("/wasm/") === -1 && reqClean.indexOf("wasm/") !== 0) {
-                    return originalFetch(input, init).then(function (res) {
-                        logWasmResponse("fetch", res);
-                        if (res && !res.ok) {
-                            logDiagnostic("retrying Wasm binary from wasm/" + reqFile);
-                            return originalFetch("wasm/" + reqFile, init).then(function (retryRes) {
-                                return logWasmResponse("fetch (retry)", retryRes);
-                            });
-                        }
-                        return res;
-                    });
                 }
                 if (isWasmRequest) {
                     return originalFetch(input, init).then(function (res) {
@@ -1936,26 +2434,46 @@
                     return;
                 }
 
-                if (isEsModule && typeof global.Blob === "function" && global.URL && typeof global.URL.createObjectURL === "function") {
-                    var blob = new global.Blob([code], { type: "text/javascript" });
-                    var blobUrl = global.URL.createObjectURL(blob);
-                    var modScript = els.doc.createElement("script");
-                    modScript.type = "module";
-                    modScript.src = blobUrl;
-                    modScript.onload = function () {
-                        global.URL.revokeObjectURL(blobUrl);
-                        finalizeExecution(beforeKeys);
-                    };
-                    modScript.onerror = function () {
-                        global.URL.revokeObjectURL(blobUrl);
-                        settleReject(createLoaderError(
-                            "Failed to execute ES module script " + resolveAbsoluteUrl(sourceUrl),
-                            null,
-                            { phase: isWasm ? "Wasm glue script" : "JS bundle", scriptUrl: resolveAbsoluteUrl(sourceUrl), bytes: jsBytes ? jsBytes.byteLength : 0 }
-                        ));
-                    };
-                    (els.doc.body || els.doc.head || els.doc.documentElement).appendChild(modScript);
-                    return;
+                if (isEsModule) {
+                    if (sourceUrl) {
+                        var directModScript = els.doc.createElement("script");
+                        directModScript.type = "module";
+                        directModScript.src = sourceUrl;
+                        directModScript.onload = function () {
+                            finalizeExecution(beforeKeys);
+                        };
+                        directModScript.onerror = function () {
+                            settleReject(createLoaderError(
+                                "Failed to execute ES module script " + resolveAbsoluteUrl(sourceUrl),
+                                null,
+                                { phase: isWasm ? "Wasm glue script" : "JS bundle", scriptUrl: resolveAbsoluteUrl(sourceUrl), bytes: jsBytes ? jsBytes.byteLength : 0 }
+                            ));
+                        };
+                        logDiagnostic("executing ES module script " + resolveAbsoluteUrl(sourceUrl) + " via <script type=\"module\" src>");
+                        (els.doc.body || els.doc.head || els.doc.documentElement).appendChild(directModScript);
+                        return;
+                    }
+                    if (typeof global.Blob === "function" && global.URL && typeof global.URL.createObjectURL === "function") {
+                        var blob = new global.Blob([code], { type: "text/javascript" });
+                        var blobUrl = global.URL.createObjectURL(blob);
+                        var modScript = els.doc.createElement("script");
+                        modScript.type = "module";
+                        modScript.src = blobUrl;
+                        modScript.onload = function () {
+                            global.URL.revokeObjectURL(blobUrl);
+                            finalizeExecution(beforeKeys);
+                        };
+                        modScript.onerror = function () {
+                            global.URL.revokeObjectURL(blobUrl);
+                            settleReject(createLoaderError(
+                                "Failed to execute ES module script " + resolveAbsoluteUrl(sourceUrl),
+                                null,
+                                { phase: isWasm ? "Wasm glue script" : "JS bundle", scriptUrl: resolveAbsoluteUrl(sourceUrl), bytes: jsBytes ? jsBytes.byteLength : 0 }
+                            ));
+                        };
+                        (els.doc.body || els.doc.head || els.doc.documentElement).appendChild(modScript);
+                        return;
+                    }
                 }
 
                 if (code.length > 0) {
@@ -2000,6 +2518,31 @@
         return val;
     }
 
+    function normalizePinnedRuntime(raw) {
+        if (!raw) {
+            return "";
+        }
+        var lower = String(raw).replace(/^\s+|\s+$/g, "").toLowerCase();
+        if (lower === "wasm" || lower === "wasmjs" || lower === "wasm-js") {
+            return "wasmJs";
+        }
+        if (lower === "js" || lower === "jsir" || lower === "js-ir") {
+            return "js";
+        }
+        return "";
+    }
+
+    function readQueryRuntimeParam() {
+        try {
+            if (global.location && typeof global.location.search === "string" && typeof global.URLSearchParams === "function") {
+                var params = new global.URLSearchParams(global.location.search);
+                return params.get("runtime") || "";
+            }
+        } catch (e) {
+        }
+        return "";
+    }
+
     function resolveLoaderConfig() {
         var cfg = global.GenericUiLoaderConfig || {};
         var els = getDomElements();
@@ -2015,17 +2558,15 @@
             return "";
         }
 
+        var pinnedRuntime = normalizePinnedRuntime(
+            readQueryRuntimeParam() ||
+            global.__GENERICUI_TEST_RUNTIME__ ||
+            cfg.pinnedRuntime ||
+            readTagAttr(scriptEl, "data-pinned-runtime")
+        );
+
         var rawWasmSrc = readTagAttr(wasmTag, "src");
-
-        var wasmJsUrl = cfg.wasmJsUrl ||
-            readTagAttr(scriptEl, "data-wasm-js-url") ||
-            readTagAttr(splashEl, "data-wasm-js-url");
-
-        var wasmBinaryUrl = cfg.wasmBinaryUrl ||
-            readTagAttr(wasmTag, "data-wasm-binary") ||
-            readTagAttr(wasmTag, "data-wasm-binary-src") ||
-            readTagAttr(scriptEl, "data-wasm-binary-url") ||
-            readTagAttr(splashEl, "data-wasm-binary-url");
+        var isDirectWasmBinary = /\.wasm(\?.*)?$/i.test(rawWasmSrc);
 
         var jsIrUrl = cfg.jsIrUrl ||
             readTagAttr(jsTag, "src") ||
@@ -2034,18 +2575,37 @@
             cfg.appBundleUrl ||
             readTagAttr(scriptEl, "data-app-bundle-url");
 
-        if (rawWasmSrc) {
-            var cleanWasmSrc = rawWasmSrc.split("?")[0].split("#")[0];
-            if (/\.wasm$/i.test(cleanWasmSrc)) {
-                if (!wasmBinaryUrl) {
-                    wasmBinaryUrl = rawWasmSrc;
+        var additionalJsUrls = [];
+        if (els.doc && typeof els.doc.querySelectorAll === "function") {
+            var allJsTags = els.doc.querySelectorAll('script[type="loader-js"]');
+            for (var j = 1; j < allJsTags.length; j++) {
+                var extraSrc = readTagAttr(allJsTags[j], "src");
+                if (extraSrc) {
+                    if (pinnedRuntime === "wasmJs" && /(?:^|\/)(?:js|test-js)\//i.test(extraSrc)) {
+                        continue;
+                    }
+                    additionalJsUrls.push(extraSrc);
                 }
-                if (!wasmJsUrl && jsIrUrl) {
-                    wasmJsUrl = jsIrUrl;
-                }
-            } else if (!wasmJsUrl) {
-                wasmJsUrl = rawWasmSrc;
             }
+        }
+
+        var wasmJsUrl = cfg.wasmJsUrl ||
+            (isDirectWasmBinary ? "" : rawWasmSrc) ||
+            readTagAttr(scriptEl, "data-wasm-js-url") ||
+            readTagAttr(splashEl, "data-wasm-js-url");
+
+        var wasmBinaryUrl = cfg.wasmBinaryUrl ||
+            readTagAttr(wasmTag, "data-wasm-binary") ||
+            readTagAttr(wasmTag, "data-wasm-binary-src") ||
+            (isDirectWasmBinary ? rawWasmSrc : "") ||
+            readTagAttr(scriptEl, "data-wasm-binary-url") ||
+            readTagAttr(splashEl, "data-wasm-binary-url");
+
+        if (pinnedRuntime === "js") {
+            wasmJsUrl = "";
+            wasmBinaryUrl = "";
+        } else if (pinnedRuntime === "wasmJs") {
+            jsIrUrl = "";
         }
 
         var resourcesLink = els.resourcesLink;
@@ -2060,13 +2620,33 @@
             : (parseInt(readTagAttr(scriptEl, "data-fade-duration-ms") || readTagAttr(splashEl, "data-fade-duration-ms"), 10) || 350);
 
         return {
+            pinnedRuntime: pinnedRuntime,
             wasmJsUrl: wasmJsUrl,
             wasmBinaryUrl: wasmBinaryUrl,
             jsIrUrl: jsIrUrl,
+            additionalJsUrls: additionalJsUrls,
             resourceManifestUrl: resourceManifestUrl,
             requireResourceManifest: cfg.requireResourceManifest === true,
             fadeDurationMs: fadeDurationMs
         };
+    }
+
+    function loadAdditionalJsScriptsSequentially(additionalUrls) {
+        if (!additionalUrls || additionalUrls.length === 0) {
+            return Promise.resolve();
+        }
+        var chain = Promise.resolve();
+        for (var i = 0; i < additionalUrls.length; i++) {
+            (function (scriptUrl) {
+                chain = chain.then(function () {
+                    return downloadWithProgress(scriptUrl, 95, 99, STATUS_LOADING_APPLICATION, 0)
+                        .then(function (scriptBytes) {
+                            return executeDownloadedScript(scriptBytes, scriptUrl, false);
+                        });
+                });
+            })(additionalUrls[i]);
+        }
+        return chain;
     }
 
     function loadJsIrFallback(config, statusOverride, priorWasmError) {
@@ -2110,16 +2690,36 @@
     }
 
     function loadWasmPrimaryWithFallback(config) {
-        var canFallback = Boolean(config.jsIrUrl && config.jsIrUrl !== config.wasmJsUrl);
+        var strictWasmOnly = config.pinnedRuntime === "wasmJs";
+        var strictJsOnly = config.pinnedRuntime === "js";
+        var canFallback = !strictWasmOnly && Boolean(config.jsIrUrl && config.jsIrUrl !== config.wasmJsUrl);
         state.canFallbackToJs = canFallback;
         logDiagnostic("config" + describeContext({
+            pinnedRuntime: config.pinnedRuntime || "(auto)",
             wasmJsUrl: config.wasmJsUrl ? resolveAbsoluteUrl(config.wasmJsUrl) : "",
             wasmBinaryUrl: config.wasmBinaryUrl ? resolveAbsoluteUrl(config.wasmBinaryUrl) : "",
             jsIrUrl: config.jsIrUrl ? resolveAbsoluteUrl(config.jsIrUrl) : "",
             canFallbackToJs: canFallback
         }));
+        if (strictJsOnly) {
+            return loadJsIrFallback(config, STATUS_LOADING_APPLICATION, null);
+        }
         var wasmSupported = state.wasmSupported !== null ? state.wasmSupported : detectWasmSupport();
         logDiagnostic("WebAssembly + WasmGC support detected: " + wasmSupported);
+        if (strictWasmOnly && !wasmSupported) {
+            return Promise.reject(createLoaderError(
+                "Strict wasmJs runtime pinned, but WebAssembly (with WasmGC) is not supported in this runtime.",
+                null,
+                { pinnedRuntime: "wasmJs", userAgent: global.navigator ? global.navigator.userAgent : "" }
+            ));
+        }
+        if (strictWasmOnly && !config.wasmJsUrl) {
+            return Promise.reject(createLoaderError(
+                "Strict wasmJs runtime pinned, but no WasmJS bundle loader URL was configured.",
+                null,
+                { pinnedRuntime: "wasmJs", wasmBinaryUrl: config.wasmBinaryUrl || "" }
+            ));
+        }
         if (wasmSupported && config.wasmJsUrl) {
             installWasmHooks();
             state.loadingWasm = true;
@@ -2312,7 +2912,7 @@
         return preloadAllResources(config)
             .then(function () {
                 if (!config.wasmJsUrl && !config.jsIrUrl) {
-                    return Promise.resolve();
+                    return loadAdditionalJsScriptsSequentially(config.additionalJsUrls);
                 }
                 if (state.totalBytes <= 0) {
                     updateProgress(50, STATUS_LOADING_APPLICATION);
@@ -2320,12 +2920,18 @@
                     var afterResPct = Math.min(99, Math.round((state.loadedBytes / state.totalBytes) * 100));
                     updateProgress(afterResPct, STATUS_LOADING_APPLICATION);
                 }
-                return loadWasmPrimaryWithFallback(config);
+                return loadWasmPrimaryWithFallback(config)
+                    .then(function () {
+                        return loadAdditionalJsScriptsSequentially(config.additionalJsUrls);
+                    });
             })
             .then(function () {
                 registerServiceWorkerIfEnabled();
+                global.__GENERICUI_LOADER_READY__ = true;
             })
             .catch(function (err) {
+                global.__GENERICUI_LOADER_ERROR__ = err ? (err.message || String(err)) : "Loader failed";
+                global.__GENERICUI_LOADER_READY__ = true;
                 showError(err, STATUS_ERROR);
             });
     }

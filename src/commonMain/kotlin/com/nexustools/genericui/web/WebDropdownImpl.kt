@@ -47,6 +47,8 @@ class WebDropdownImpl : WebBaseContainerNativeImpl("genericui:dropdown", "dropdo
         }
     }
 
+    override fun resolveFocusTargetElement(): WebDomElement = toggleButton
+
     override fun dispose() {
         com.nexustools.genericui.event.PopupMouseCaptureManager.unregisterNativePopup(this)
         super.dispose()
@@ -71,6 +73,9 @@ class WebDropdownImpl : WebBaseContainerNativeImpl("genericui:dropdown", "dropdo
                     setMenuOpen(false)
                     onItemSelectedListener?.invoke(itemId)
                 }
+            }
+            if (!isEffectivelyFocusableInDom()) {
+                applyElementTabIndex(itemBtn, false)
             }
             li.appendChild(itemBtn)
             menuList.appendChild(li)

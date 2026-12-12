@@ -19,8 +19,14 @@ import com.nexustools.knode.modules.stream.KNodeStream
  */
 class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
 
-    override fun resolveUrl(resId: ResourceID): String =
-        Companion.resolveResourceUrl(resId)
+    init {
+        ensureBuiltinsRegistered()
+    }
+
+    override fun resolveUrl(resId: ResourceID): String {
+        ensureBuiltinsRegistered()
+        return Companion.resolveResourceUrl(resId)
+    }
 
     override fun resolveBytes(resId: ResourceID): ByteArray? =
         getRawBytes(resId)
@@ -29,6 +35,9 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
         getText(resId) ?: super.resolveString(resId)
 
     override suspend fun openResourceStream(resId: ResourceID): KNodeReadable? {
+        require(resId.type.isReadable) {
+            "Resource ${resId.canonicalRelativePath} (${resId.type}) is not readable as a stream"
+        }
         resolveBytes(resId)?.let { return KNodeStream.readableFromBytes(it) }
         resolveString(resId)?.let { return KNodeStream.readableFromBytes(it.encodeToByteArray()) }
         if (WebBrowserDomBridge.isBrowserEnvironment) {
@@ -37,8 +46,7 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                 try {
                     val response = KNode.fetch.fetch(url).await()
                     if (response.ok) {
-                        val buffer = response.bytes().await()
-                        return KNodeStream.readableFromBuffer(buffer)
+                        return response.body ?: KNodeStream.readableFromBuffer(response.bytes().await())
                     }
                 } catch (_: Throwable) {
                 }
@@ -109,6 +117,10 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
 
     companion object {
 
+        internal fun ensureBuiltinsRegistered() {
+            Resources.ensureBuiltInResourcesRegistered()
+        }
+
         fun registerPreloadedResource(
             id: ResourceID,
             bytes: ByteArray,
@@ -134,6 +146,18 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
             val candidates = candidateKeysFor(registered, resId)
 
             for (key in candidates) {
+                val preloadedUrl = if (registered.type == ResourceType.DRAWABLE) {
+                    WebBrowserDomBridge.getPreloadedImageUrl(key)
+                        ?: WebBrowserDomBridge.getPreloadedResourceUrl(key)
+                } else {
+                    WebBrowserDomBridge.getPreloadedResourceUrl(key)
+                }
+                if (!preloadedUrl.isNullOrBlank() && !DataUrlCodec.isDataUrl(preloadedUrl)) {
+                    return preloadedUrl
+                }
+            }
+
+            for (key in candidates) {
                 val preloadedDataUrl = WebBrowserDomBridge.getPreloadedResourceDataUrl(key)
                 if (!preloadedDataUrl.isNullOrBlank() && DataUrlCodec.isDataUrl(preloadedDataUrl)) {
                     if (registered.type == ResourceType.STYLE && !preloadedDataUrl.startsWith("data:text/css", ignoreCase = true)) {
@@ -154,10 +178,21 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                 }
             }
 
+            tryLoadNodeStagedResourceBytes(registered, resId, candidates)?.let { loadedBytes ->
+                return DataUrlCodec.encodeBytes(loadedBytes, inferMimeType(registered, loadedBytes))
+            }
+
             if (registered.type == ResourceType.STYLE) {
                 val sheet = StyleSheetRegistry.resolveByResourceId(registered)
                     ?: Resources.getStyleSheet(registered)
                 if (sheet != null) {
+                    for (pathKey in listOf(sheet.cssResourcePath, sheet.sourcePath)) {
+                        if (pathKey.isNotBlank()) {
+                            WebBrowserDomBridge.getPreloadedResourceUrl(pathKey)
+                                ?.takeIf { it.isNotBlank() && !DataUrlCodec.isDataUrl(it) }
+                                ?.let { return it }
+                        }
+                    }
                     val cssSource = sheet.rawCss.ifBlank { sheet.styleSheet.sourceCssText }
                     if (cssSource.isNotBlank()) {
                         return DataUrlCodec.encodeUtf8Text(cssSource, "text/css")
@@ -171,40 +206,6 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                         }
                     }
                 }
-                Resources.activeTable.getRawBytes(registered)?.let { bytes ->
-                    return DataUrlCodec.encodeBytes(bytes, "text/css")
-                }
-                Resources.activeTable.getRawText(registered)?.let { text ->
-                    if (DataUrlCodec.isDataUrl(text)) return text
-                    return DataUrlCodec.encodeUtf8Text(text, "text/css")
-                }
-            }
-
-            if (registered.type == ResourceType.DRAWABLE) {
-                Resources.activeTable.getDrawable(registered)?.let { drawable ->
-                    val rawB64 = drawable.base64Data?.trim()
-                    if (!rawB64.isNullOrEmpty()) {
-                        if (DataUrlCodec.isDataUrl(rawB64)) return rawB64
-                        val mime = DataUrlCodec.guessMimeType(
-                            drawable.format.ifBlank { registered.relativePath.ifBlank { registered.name } },
-                            "drawable"
-                        )
-                        return "data:$mime;base64,$rawB64"
-                    }
-                    val svgSrc = drawable.svgSource
-                    if (!svgSrc.isNullOrBlank()) {
-                        return DataUrlCodec.encodeUtf8Text(svgSrc, "image/svg+xml")
-                    }
-                }
-            }
-
-            Resources.activeTable.getRawBytes(registered)?.let { bytes ->
-                return DataUrlCodec.encodeBytes(bytes, inferMimeType(registered, bytes))
-            }
-
-            Resources.activeTable.getRawText(registered)?.let { text ->
-                if (DataUrlCodec.isDataUrl(text)) return text
-                return DataUrlCodec.encodeUtf8Text(text, inferMimeType(registered))
             }
 
             return fallbackRelativeAssetPath(registered, resId)
@@ -212,7 +213,8 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
 
         fun resolveRawBytes(id: ResourceID): ByteArray? {
             val registered = findRegisteredResourceId(id)
-            for (key in candidateKeysFor(registered, id)) {
+            val candidates = candidateKeysFor(registered, id)
+            for (key in candidates) {
                 WebBrowserDomBridge.getPreloadedResourceBytes(key)?.let { return it }
                 WebBrowserDomBridge.getPreloadedResourceDataUrl(key)?.let { url ->
                     DataUrlCodec.decodeBytes(url)?.let { return it }
@@ -221,7 +223,7 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                     return text.encodeToByteArray()
                 }
             }
-            Resources.activeTable.getRawBytes(registered)?.let { return it }
+            tryLoadNodeStagedResourceBytes(registered, id, candidates)?.let { return it }
             if (registered.type == ResourceType.STYLE) {
                 val sheet = StyleSheetRegistry.resolveByResourceId(registered)
                     ?: Resources.getStyleSheet(registered)
@@ -235,7 +237,8 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
 
         fun resolveText(id: ResourceID): String? {
             val registered = findRegisteredResourceId(id)
-            for (key in candidateKeysFor(registered, id)) {
+            val candidates = candidateKeysFor(registered, id)
+            for (key in candidates) {
                 WebBrowserDomBridge.getPreloadedResourceText(key)?.let { return it }
                 WebBrowserDomBridge.getPreloadedResourceBytes(key)?.let { bytes ->
                     return try {
@@ -248,7 +251,13 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                     DataUrlCodec.decodeUtf8Text(url)?.let { return it }
                 }
             }
-            Resources.activeTable.getRawText(registered)?.let { return it }
+            tryLoadNodeStagedResourceBytes(registered, id, candidates)?.let { bytes ->
+                return try {
+                    bytes.decodeToString()
+                } catch (_: Throwable) {
+                    null
+                }
+            }
             Resources.activeTable.getStringOrNull(registered)?.let { return it }
             if (registered.type == ResourceType.STYLE) {
                 val sheet = StyleSheetRegistry.resolveByResourceId(registered)
@@ -256,62 +265,92 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                 val css = sheet?.rawCss?.ifBlank { sheet.styleSheet.sourceCssText }.orEmpty()
                 if (css.isNotEmpty()) return css
             }
-            if (registered.type == ResourceType.DRAWABLE) {
-                Resources.activeTable.getDrawable(registered)?.svgSource?.let { return it }
-            }
-            Resources.activeTable.getRawBytes(registered)?.let { bytes ->
-                return try {
-                    bytes.decodeToString()
-                } catch (_: Throwable) {
-                    null
-                }
-            }
             return null
         }
 
         fun resolveDrawable(id: ResourceID): DrawableResource? {
             val registered = findRegisteredResourceId(id)
             val existing = Resources.activeTable.getDrawable(registered)
-            if (existing != null && (!existing.svgSource.isNullOrBlank() || !existing.base64Data.isNullOrBlank())) {
+            if (existing != null) {
                 return existing
             }
-            for (key in candidateKeysFor(registered, id)) {
+            val candidates = candidateKeysFor(registered, id)
+            for (key in candidates) {
+                val preloadedUrl = WebBrowserDomBridge.getPreloadedImageUrl(key)
+                    ?: WebBrowserDomBridge.getPreloadedResourceUrl(key)
                 val dataUrl = WebBrowserDomBridge.getPreloadedResourceDataUrl(key)
                 val bytes = WebBrowserDomBridge.getPreloadedResourceBytes(key)
                 val text = WebBrowserDomBridge.getPreloadedResourceText(key)
-                if (dataUrl != null || bytes != null || text != null) {
-                    val mime = (dataUrl?.let { DataUrlCodec.extractMimeType(it) })
-                        ?: inferMimeType(registered, bytes)
-                    val format = when {
-                        mime.contains("svg", ignoreCase = true) -> "svg"
-                        mime.contains("png", ignoreCase = true) -> "png"
-                        mime.contains("jpeg", ignoreCase = true) || mime.contains("jpg", ignoreCase = true) -> "jpg"
-                        mime.contains("webp", ignoreCase = true) -> "webp"
-                        mime.contains("gif", ignoreCase = true) -> "gif"
-                        mime.contains("icon", ignoreCase = true) -> "ico"
-                        else -> existing?.format?.ifBlank { "png" } ?: "png"
-                    }
-                    val resolvedDataUrl = dataUrl
-                        ?: (bytes?.let { DataUrlCodec.encodeBytes(it, mime) })
-                        ?: (text?.let { DataUrlCodec.encodeUtf8Text(it, mime) })
-                    val b64Payload = resolvedDataUrl?.substringAfter(";base64,", "")?.takeIf { it.isNotEmpty() }
-                    val svgText = if (format == "svg") {
-                        text ?: bytes?.decodeToString() ?: resolvedDataUrl?.let { DataUrlCodec.decodeUtf8Text(it) }
-                    } else {
-                        existing?.svgSource
-                    }
-                    return DrawableResource(
-                        resId = registered,
-                        format = format,
-                        svgSource = svgText,
-                        svgPathDataList = existing?.svgPathDataList ?: emptyList(),
-                        viewBoxWidth = existing?.viewBoxWidth ?: 24f,
-                        viewBoxHeight = existing?.viewBoxHeight ?: 24f,
-                        base64Data = b64Payload ?: existing?.base64Data
+                if (!preloadedUrl.isNullOrBlank() || dataUrl != null || bytes != null || text != null) {
+                    return buildDrawableFromPreloaded(
+                        registered = registered,
+                        existing = null,
+                        urlOrDataUrl = preloadedUrl ?: dataUrl,
+                        bytes = bytes
                     )
                 }
             }
-            return existing
+            tryLoadNodeStagedResourceBytes(registered, id, candidates)?.let { loadedBytes ->
+                return buildDrawableFromPreloaded(
+                    registered = registered,
+                    existing = null,
+                    urlOrDataUrl = null,
+                    bytes = loadedBytes
+                )
+            }
+            return null
+        }
+
+        private fun tryLoadNodeStagedResourceBytes(
+            registered: ResourceID,
+            original: ResourceID = registered,
+            candidates: List<String> = candidateKeysFor(registered, original)
+        ): ByteArray? {
+            if (WebBrowserDomBridge.isBrowserEnvironment) return null
+            val probeKeys = linkedSetOf<String>()
+            registered.canonicalRelativePath.takeIf { it.isNotBlank() }?.let { probeKeys.add(it) }
+            registered.relativePath.takeIf { it.isNotBlank() }?.let { probeKeys.add(it) }
+            original.canonicalRelativePath.takeIf { it.isNotBlank() }?.let { probeKeys.add(it) }
+            original.relativePath.takeIf { it.isNotBlank() }?.let { probeKeys.add(it) }
+            probeKeys.addAll(candidates)
+            for (key in probeKeys) {
+                val loaded = WebBrowserDomBridge.readNodeStagedResourceBytes(key)
+                if (loaded != null) {
+                    val mime = inferMimeType(registered, loaded)
+                    registerPreloadedResource(registered, loaded, mime)
+                    if (original != registered) {
+                        registerPreloadedResource(original, loaded, mime)
+                    }
+                    return loaded
+                }
+            }
+            return null
+        }
+
+        private fun buildDrawableFromPreloaded(
+            registered: ResourceID,
+            existing: DrawableResource?,
+            urlOrDataUrl: String?,
+            bytes: ByteArray?
+        ): DrawableResource {
+            val mime = (urlOrDataUrl?.takeIf { DataUrlCodec.isDataUrl(it) }?.let { DataUrlCodec.extractMimeType(it) })
+                ?: (urlOrDataUrl?.substringBefore('?')?.substringBefore('#')?.let { DataUrlCodec.guessMimeType(it, "drawable") })
+                ?: inferMimeType(registered, bytes)
+            val format = when {
+                mime.contains("svg", ignoreCase = true) -> "svg"
+                mime.contains("png", ignoreCase = true) -> "png"
+                mime.contains("jpeg", ignoreCase = true) || mime.contains("jpg", ignoreCase = true) -> "jpg"
+                mime.contains("webp", ignoreCase = true) -> "webp"
+                mime.contains("gif", ignoreCase = true) -> "gif"
+                mime.contains("icon", ignoreCase = true) -> "ico"
+                else -> existing?.format?.ifBlank { "png" } ?: "png"
+            }
+            return DrawableResource(
+                resId = registered,
+                format = format,
+                viewBoxWidth = existing?.viewBoxWidth ?: 24f,
+                viewBoxHeight = existing?.viewBoxHeight ?: 24f
+            )
         }
 
         internal fun findRegisteredResourceId(resId: ResourceID): ResourceID =
@@ -324,9 +363,13 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
             for (r in listOf(primary, secondary)) {
                 keys.add(r.id.toString())
                 keys.add("res://${r.id}")
-                keys.add(r.toResourceUri())
                 keys.add(r.canonicalRelativePath)
                 keys.add("res://${r.canonicalRelativePath}")
+                keys.add(r.canonicalStem)
+                keys.add("res://${r.canonicalStem}")
+                if (r.name.isNotBlank()) {
+                    keys.add("res://${r.type.directoryName}/${r.name}")
+                }
                 if (r.relativePath.isNotBlank()) {
                     keys.add(r.relativePath)
                     val cleanRel = r.relativePath.trim().replace('\\', '/').removePrefix("/")
@@ -373,13 +416,8 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
             }
             if (resId.type == ResourceType.DRAWABLE) {
                 val drawable = Resources.activeTable.getDrawable(resId)
-                if (drawable != null) {
-                    if (!drawable.svgSource.isNullOrBlank() && drawable.base64Data.isNullOrBlank()) {
-                        return "image/svg+xml"
-                    }
-                    if (drawable.format.isNotBlank()) {
-                        return DataUrlCodec.guessMimeType(drawable.format, "drawable")
-                    }
+                if (drawable != null && drawable.format.isNotBlank()) {
+                    return DataUrlCodec.guessMimeType(drawable.format, "drawable")
                 }
             }
             val pathOrName = resId.relativePath.ifBlank { resId.name }

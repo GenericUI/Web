@@ -27,6 +27,7 @@ class WebLazyListImpl : WebBaseContainerNativeImpl("genericui:lazylist", "lazy-l
     private var itemFactory: ((Int) -> NativeImpl<*>)? = null
     private var onViewportScrollChangedListener: ((Float, Float) -> Unit)? = null
     private var explicitViewportWindowProvided: Boolean = false
+    private var hasReceivedExplicitViewportMetrics: Boolean = false
     private var isHandlingBrowserScroll: Boolean = false
     private var measuredAvgExtentPx: Float = 0f
     private var measurementPassScheduled: Boolean = false
@@ -56,6 +57,7 @@ class WebLazyListImpl : WebBaseContainerNativeImpl("genericui:lazylist", "lazy-l
     }
 
     private val mountedItems = linkedMapOf<Int, NativeImpl<*>>()
+    private var lastAutoExpandedRangeKey: Long = -1L
 
     val mountedItemIndices: Set<Int>
         get() = mountedItems.keys.toSet()
@@ -269,6 +271,7 @@ class WebLazyListImpl : WebBaseContainerNativeImpl("genericui:lazylist", "lazy-l
         trailingSpacerPx: Float,
         totalContentExtentPx: Float
     ) {
+        hasReceivedExplicitViewportMetrics = true
         explicitViewportWindowProvided = true
         firstVisibleIndex = firstActiveIndex
         lastVisibleIndex = lastActiveIndex
@@ -350,7 +353,7 @@ class WebLazyListImpl : WebBaseContainerNativeImpl("genericui:lazylist", "lazy-l
         } else {
             nativeWidget.scrollTop = targetOffset
         }
-        if (totalItemCount > 0) {
+        if (totalItemCount > 0 && !hasReceivedExplicitViewportMetrics) {
             explicitViewportWindowProvided = false
             recomputeVisibleWindow()
         }
@@ -375,11 +378,12 @@ class WebLazyListImpl : WebBaseContainerNativeImpl("genericui:lazylist", "lazy-l
                 nativeWidget.scrollTop
             }.coerceAtLeast(0.0)
 
-            val viewportExtent = if (orientation == Orientation.HORIZONTAL) {
+            val maxReasonableExtent = (estimatedItemExtentPx * 64).coerceAtLeast(2400)
+            val viewportExtent = (if (orientation == Orientation.HORIZONTAL) {
                 nativeWidget.clientWidth
             } else {
                 nativeWidget.clientHeight
-            }.coerceAtLeast(estimatedItemExtentPx)
+            }).coerceIn(estimatedItemExtentPx, maxReasonableExtent)
 
             val extent = max(1, estimatedItemExtentPx).toDouble()
             val rawFirst = floor(scrollOffset / extent).toInt() - overscanItems
@@ -460,14 +464,17 @@ class WebLazyListImpl : WebBaseContainerNativeImpl("genericui:lazylist", "lazy-l
                         bottomSpacer.style["height"] = "${trailingPx}px"
                     }
                 }
-                val liveViewportExtent = if (orientation == Orientation.HORIZONTAL) {
+                val maxReasonableExtent = (estimatedItemExtentPx * 64).coerceAtLeast(2400)
+                val liveViewportExtent = (if (orientation == Orientation.HORIZONTAL) {
                     WebBrowserDomBridge.getClientWidth(nativeWidget, 0)
                 } else {
                     WebBrowserDomBridge.getClientHeight(nativeWidget, 0)
-                }
+                }).coerceAtMost(maxReasonableExtent)
                 val effectiveExtent = if (measuredAvgExtentPx > 1f) measuredAvgExtentPx.roundToInt() else estimatedItemExtentPx
                 val currentMountedSpanPx = (lastVisibleIndex - firstVisibleIndex + 1).coerceAtLeast(0) * effectiveExtent
-                if (liveViewportExtent > currentMountedSpanPx && lastVisibleIndex < totalItemCount - 1) {
+                val rangeKey = (firstVisibleIndex.toLong() shl 32) or (lastVisibleIndex.toLong() and 0xFFFF_FFFFL)
+                if (liveViewportExtent > currentMountedSpanPx && lastVisibleIndex < totalItemCount - 1 && rangeKey != lastAutoExpandedRangeKey) {
+                    lastAutoExpandedRangeKey = rangeKey
                     val rawScrollOffset = if (orientation == Orientation.HORIZONTAL) {
                         nativeWidget.scrollLeft
                     } else {

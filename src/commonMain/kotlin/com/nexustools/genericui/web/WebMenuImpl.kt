@@ -68,6 +68,8 @@ class WebMenuImpl :
         }
     }
 
+    override fun resolveFocusTargetElement(): WebDomElement = toggleButton
+
     override fun setLabel(label: String) {
         labelText = label
         nativeWidget.setAttribute("data-menu-label", label)

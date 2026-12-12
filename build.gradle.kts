@@ -23,8 +23,11 @@ kotlin {
         jsMain.dependencies {
             implementation(libs.wrappers.browser)
         }
-        commonTest.dependencies {
-            implementation("com.nexustools.knode.jest:core:0.1.0-SNAPSHOT")
+        val commonJest = maybeCreate("commonJest").apply {
+            dependencies {
+                implementation("com.nexustools.knode.jest:core:0.1.0-SNAPSHOT")
+                implementation("com.nexustools.knode.extensions.socket.io:client:0.1.0-SNAPSHOT")
+            }
         }
     }
 }

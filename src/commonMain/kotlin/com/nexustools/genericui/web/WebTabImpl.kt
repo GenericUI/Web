@@ -4,6 +4,8 @@ import com.nexustools.genericui.component.tabs.TabIconPlacement
 import com.nexustools.genericui.core.NativeImpl
 import com.nexustools.genericui.nativeimpl.tabs.TabNativeImpl
 import com.nexustools.genericui.res.Resources
+import com.nexustools.genericui.resources.ResourceID
+import com.nexustools.genericui.resources.ResourceType
 
 /**
  * Web implementation of [TabNativeImpl], rendering `<genericui:tab class="nav-item" role="presentation">`
@@ -48,6 +50,8 @@ class WebTabImpl(
         private set
     var iconVal: String? = null
         private set
+    var iconResIdVal: ResourceID? = null
+        private set
     var iconSizePxVal: Int = 20
         private set
     var iconPlacementVal: TabIconPlacement = TabIconPlacement.START
@@ -78,10 +82,14 @@ class WebTabImpl(
         }
     }
 
+    override fun resolveFocusTargetElement(): WebDomElement = buttonElement
+
     override fun setOnClick(listener: (() -> Unit)?) {
         tabClickAction = listener
-        super.setOnClick(listener)
+        super.setOnClick(null)
     }
+
+    override fun hasClickListener(): Boolean = tabClickAction != null
 
     internal fun dispatchClick() {
         tabClickAction?.invoke()
@@ -99,9 +107,25 @@ class WebTabImpl(
     }
 
     override fun setIconNative(icon: String?) {
+        if (icon != iconResIdVal?.canonicalRelativePath) {
+            iconResIdVal = null
+        }
         iconVal = icon
         if (icon != null) {
             buttonElement.setAttribute("data-icon", icon)
+        } else {
+            buttonElement.removeAttribute("data-icon")
+        }
+        syncIconElement()
+    }
+
+    override fun setIconResourceNative(resId: ResourceID?) {
+        iconResIdVal = resId
+        val pathSpec = resId?.canonicalRelativePath?.takeIf { it.isNotBlank() }
+            ?: resId?.name?.takeIf { it.isNotBlank() }
+        iconVal = pathSpec
+        if (pathSpec != null) {
+            buttonElement.setAttribute("data-icon", pathSpec)
         } else {
             buttonElement.removeAttribute("data-icon")
         }
@@ -128,82 +152,118 @@ class WebTabImpl(
 
     private fun syncIconElement() {
         val rawIcon = iconVal?.trim().orEmpty()
-        if (rawIcon.isEmpty()) {
+        if (rawIcon.isEmpty() && iconResIdVal == null) {
             iconSpan.innerHTML = ""
             iconSpan.textContent = ""
             iconSpan.style["display"] = "none"
+            buttonElement.classList.remove("d-flex")
             buttonElement.classList.remove("flex-column")
-            buttonElement.classList.remove("align-items-center")
+            buttonElement.classList.add("d-inline-flex")
+            buttonElement.classList.add("align-items-center")
+            buttonElement.classList.add("justify-content-center")
             return
         }
         iconSpan.style["display"] = "inline-flex"
+        iconSpan.style["align-items"] = "center"
+        iconSpan.style["justify-content"] = "center"
+        iconSpan.style["flex-shrink"] = "0"
+        iconSpan.style["line-height"] = "1"
         iconSpan.style["width"] = "${iconSizePxVal}px"
         iconSpan.style["height"] = "${iconSizePxVal}px"
         if (iconPlacementVal == TabIconPlacement.TOP) {
+            buttonElement.classList.remove("d-inline-flex")
             buttonElement.classList.add("d-flex")
             buttonElement.classList.add("flex-column")
             buttonElement.classList.add("align-items-center")
+            buttonElement.classList.add("justify-content-center")
             iconSpan.style["margin-bottom"] = "4px"
             iconSpan.style.remove("margin-right")
         } else {
+            buttonElement.classList.remove("d-flex")
             buttonElement.classList.remove("flex-column")
+            buttonElement.classList.add("d-inline-flex")
+            buttonElement.classList.add("align-items-center")
+            buttonElement.classList.add("justify-content-center")
             iconSpan.style["margin-right"] = "6px"
             iconSpan.style.remove("margin-bottom")
         }
 
         iconSpan.style.remove("filter")
-        val drawable = Resources.getDrawable(rawIcon)
-        val svgSource = drawable?.svgSource?.trim()
-        val lowerIcon = rawIcon.substringBefore('?').substringBefore('#').lowercase()
-        when {
-            rawIcon.startsWith("<svg", ignoreCase = true) -> {
-                iconSpan.innerHTML = rawIcon
-            }
-            !svgSource.isNullOrEmpty() && svgSource.startsWith("<svg", ignoreCase = true) -> {
-                iconSpan.innerHTML = svgSource
-            }
-            drawable != null && drawable.svgPathDataList.isNotEmpty() -> {
-                val vbW = drawable.viewBoxWidth.toInt().coerceAtLeast(1)
-                val vbH = drawable.viewBoxHeight.toInt().coerceAtLeast(1)
-                val fillAttr = if (tintImageToThemeVal) "currentColor" else "#000000"
-                val paths = drawable.svgPathDataList.joinToString("") { d ->
-                    "<path fill=\"$fillAttr\" d=\"$d\"/>"
-                }
-                iconSpan.innerHTML = "<svg class=\"gui-tab-icon\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $vbW $vbH\" width=\"$iconSizePxVal\" height=\"$iconSizePxVal\" fill=\"$fillAttr\">$paths</svg>"
-            }
-            drawable != null && !drawable.base64Data.isNullOrBlank() -> {
-                val mime = when (drawable.format.lowercase()) {
-                    "svg" -> "image/svg+xml"
-                    "jpg", "jpeg" -> "image/jpeg"
-                    "webp" -> "image/webp"
-                    "gif" -> "image/gif"
-                    "ico" -> "image/x-icon"
-                    "bmp" -> "image/bmp"
-                    else -> "image/png"
-                }
-                iconSpan.innerHTML = "<img class=\"gui-tab-icon\" src=\"data:$mime;base64,${drawable.base64Data}\" alt=\"\" style=\"width:${iconSizePxVal}px;height:${iconSizePxVal}px;object-fit:contain;\" />"
-            }
-            rawIcon.startsWith("res://", ignoreCase = true) ||
-                rawIcon.startsWith("data:image/", ignoreCase = true) ||
-                rawIcon.startsWith("http://", ignoreCase = true) ||
-                rawIcon.startsWith("https://", ignoreCase = true) ||
-                rawIcon.startsWith("memory://", ignoreCase = true) ||
-                rawIcon.startsWith("/") ||
-                lowerIcon.endsWith(".svg") ||
-                lowerIcon.endsWith(".png") ||
-                lowerIcon.endsWith(".ico") ||
-                lowerIcon.endsWith(".jpg") ||
-                lowerIcon.endsWith(".jpeg") ||
-                lowerIcon.endsWith(".webp") ||
-                lowerIcon.endsWith(".gif") ||
-                lowerIcon.endsWith(".bmp") -> {
-                iconSpan.innerHTML = "<img class=\"gui-tab-icon\" src=\"$rawIcon\" alt=\"\" style=\"width:${iconSizePxVal}px;height:${iconSizePxVal}px;object-fit:contain;\" />"
-            }
-            else -> {
-                iconSpan.innerHTML = ""
-                iconSpan.textContent = rawIcon
-            }
+        if (rawIcon.startsWith("<svg", ignoreCase = true)) {
+            iconSpan.innerHTML = rawIcon
+            return
         }
+
+        val resolvedUrl = resolveTabIconUrl(rawIcon)
+        if (resolvedUrl != null) {
+            val cleanUrl = resolvedUrl.substringBefore('?').substringBefore('#').lowercase()
+            val drawableFormat = iconResIdVal?.let { Resources.activeTable.getDrawable(it)?.format }?.lowercase()
+            val isSvg = cleanUrl.endsWith(".svg") ||
+                resolvedUrl.startsWith("data:image/svg+xml", ignoreCase = true) ||
+                drawableFormat == "svg"
+            if (tintImageToThemeVal && isSvg) {
+                val safeCssUrl = resolvedUrl.replace("'", "\\'")
+                iconSpan.innerHTML =
+                    "<span class=\"gui-tab-icon genericui-icon-mask\" aria-hidden=\"true\" style=\"width:${iconSizePxVal}px;height:${iconSizePxVal}px;-webkit-mask-image:url('$safeCssUrl');mask-image:url('$safeCssUrl');\"></span>"
+            } else {
+                iconSpan.innerHTML =
+                    "<img class=\"gui-tab-icon\" src=\"$resolvedUrl\" alt=\"\" style=\"width:${iconSizePxVal}px;height:${iconSizePxVal}px;object-fit:contain;\" />"
+            }
+            return
+        }
+
+        iconSpan.innerHTML = ""
+        if (rawIcon.startsWith("res://", ignoreCase = true)) {
+            iconSpan.textContent = ""
+            iconSpan.style["display"] = "none"
+        } else {
+            iconSpan.textContent = rawIcon
+        }
+    }
+
+    private fun resolveTabIconUrl(rawIcon: String): String? {
+        iconResIdVal?.let { resId ->
+            val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+            if (resolved.isNotEmpty()) return resolved
+        }
+        if (rawIcon.isEmpty()) return null
+        if (rawIcon.startsWith("res://", ignoreCase = true)) {
+            Resources.activeTable.findResourceId(rawIcon)?.let { resId ->
+                val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+                if (resolved.isNotEmpty()) return resolved
+            }
+            return WebBrowserDomBridge.getPreloadedImageUrl(rawIcon)
+                ?: WebBrowserDomBridge.getPreloadedResourceUrl(rawIcon)
+                ?: WebBrowserDomBridge.getPreloadedResourceDataUrl(rawIcon)
+        }
+        val lowerIcon = rawIcon.substringBefore('?').substringBefore('#').lowercase()
+        val isUrlOrPath = rawIcon.startsWith("data:image/", ignoreCase = true) ||
+            rawIcon.startsWith("blob:", ignoreCase = true) ||
+            rawIcon.startsWith("http://", ignoreCase = true) ||
+            rawIcon.startsWith("https://", ignoreCase = true) ||
+            rawIcon.startsWith("memory://", ignoreCase = true) ||
+            rawIcon.startsWith("/") ||
+            rawIcon.startsWith("./") ||
+            rawIcon.startsWith("app/", ignoreCase = true) ||
+            rawIcon.startsWith("gui/", ignoreCase = true) ||
+            lowerIcon.endsWith(".svg") ||
+            lowerIcon.endsWith(".png") ||
+            lowerIcon.endsWith(".ico") ||
+            lowerIcon.endsWith(".jpg") ||
+            lowerIcon.endsWith(".jpeg") ||
+            lowerIcon.endsWith(".webp") ||
+            lowerIcon.endsWith(".gif") ||
+            lowerIcon.endsWith(".bmp")
+        if (isUrlOrPath) {
+            return WebBrowserDomBridge.getPreloadedImageUrl(rawIcon)
+                ?: WebBrowserDomBridge.getPreloadedResourceUrl(rawIcon)
+                ?: rawIcon
+        }
+        Resources.activeTable.findResourceId(ResourceType.DRAWABLE, rawIcon)?.let { resId ->
+            val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+            if (resolved.isNotEmpty()) return resolved
+        }
+        return null
     }
 
     override fun setTooltipNative(tooltip: String?) {

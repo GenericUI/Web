@@ -60,6 +60,7 @@ expect object WebBrowserDomBridge {
     fun setDocumentTheme(theme: String)
     fun syncBootstrapTheme(themeCssValue: String)
     fun addStyleSheetLink(id: String, href: String)
+    fun addStyleSheetLinkBeforeThemeAndApp(id: String, href: String)
     fun removeStyleSheetLink(id: String)
     fun setHeadStyleElement(id: String, cssText: String?)
     fun isBrowserDarkMode(onSystemThemeChanged: ((Boolean) -> Unit)? = null): Boolean
@@ -68,6 +69,10 @@ expect object WebBrowserDomBridge {
     fun focusDomElement(element: WebDomElement)
     fun blurDomElement(element: WebDomElement)
     fun registerWindowResize(onResize: (Int, Int) -> Unit)
+    fun observeElementLayoutSize(
+        element: WebDomElement,
+        onSizeChanged: ((widthPx: Int, heightPx: Int) -> Unit)?
+    )
     fun registerWindowKeyEvents(
         onKeyDown: (com.nexustools.genericui.event.KeyEvent) -> Unit,
         onKeyUp: (com.nexustools.genericui.event.KeyEvent) -> Unit
@@ -117,12 +122,26 @@ expect object WebBrowserDomBridge {
     fun getCurrentHistoryState(): Pair<Int?, String?>
     fun registerPopStateListener(onPopState: (routeHash: String, historyIndex: Int?, stateJson: String?) -> Unit)
 
+    fun getPreloadedResourceUrl(key: String): String?
+    fun getPreloadedImageUrl(key: String): String?
+    fun isPreloadedImageReady(key: String): Boolean
+    fun getPreloadedImageDimensions(key: String): Pair<Int, Int>?
     fun getPreloadedResourceDataUrl(key: String): String?
     fun getPreloadedResourceBytes(key: String): ByteArray?
     fun getPreloadedResourceText(key: String): String?
     fun hasPreloadedResource(key: String): Boolean
     fun registerPreloadedResource(key: String, mimeType: String, bytes: ByteArray, text: String? = null)
+    fun registerPreloadedResourceUrl(
+        key: String,
+        url: String,
+        mimeType: String = "",
+        kind: String = "deferred",
+        loaded: Boolean = false,
+        naturalWidth: Int = 0,
+        naturalHeight: Int = 0
+    )
     fun clearPreloadedResources()
+    internal fun readNodeStagedResourceBytes(relativePath: String): ByteArray?
 
     fun surfacePeerToDataUrl(peer: Any?, mimeType: String = "image/png"): String?
     fun decodePreloadedBrowserImage(
@@ -144,15 +163,9 @@ expect object WebBrowserDomBridge {
         onError: (String) -> Unit
     ): Boolean
 
-    fun attachMediaElementListeners(element: WebDomElement)
-    fun mediaCanPlayType(element: WebDomElement, mimeType: String): Boolean
-    fun mediaLoad(element: WebDomElement, seekOffsetSeconds: Double = 0.0): Boolean
-    fun mediaPlay(element: WebDomElement, onRejected: ((String) -> Unit)? = null): Boolean
-    fun mediaPause(element: WebDomElement): Boolean
-    fun mediaSeekTo(element: WebDomElement, seconds: Double): Boolean
-    fun mediaSetVolume(element: WebDomElement, volume: Float): Boolean
-    fun mediaSetMuted(element: WebDomElement, muted: Boolean): Boolean
-    fun mediaSetPlaybackRate(element: WebDomElement, rate: Float): Boolean
+    fun unwrapBrowserElement(element: WebDomElement): Any?
+    fun <T> withBrowserPeer(element: WebDomElement, block: (Any?) -> T): T
+    fun dispatchBrowserElementEvent(element: WebDomElement, eventType: String, payload: Any? = null)
 
     fun installModalFocusTrap(modalElement: WebDomElement)
     fun releaseModalFocusTrap(modalElement: WebDomElement)
@@ -169,82 +182,128 @@ expect object WebBrowserDomBridge {
         ) -> Unit
     )
 
-    fun setWebSplashStatus(statusText: String, type: BootstrapType = BootstrapType.NONE)
-    fun setWebSplashProgress(progressPercent: Int, type: BootstrapType = BootstrapType.PRIMARY)
-    fun setWebSplashError(message: String, stackTrace: String? = null, title: String = "Error")
-    fun finishWebSplash(fadeDurationMs: Int = 350)
+    fun setSplashScreenStatus(statusText: String, type: BootstrapType = BootstrapType.NONE)
+    fun setSplashScreenProgress(progressPercent: Int, type: BootstrapType = BootstrapType.PRIMARY)
+    fun setSplashScreenError(message: String, stackTrace: String? = null, title: String = "Error")
+    fun finishSplashScreen(fadeDurationMs: Int = 350)
     fun triggerBrowserFileDownload(fileName: String, mimeType: String, bytes: ByteArray): Boolean
 
     fun isDocumentHidden(): Boolean
     fun observeDocumentVisibility(listener: (hidden: Boolean) -> Unit): () -> Unit
+
+    val hasNavigatorPermissionsApi: Boolean
+    fun queryNavigatorPermission(permissionName: String, onStateChanged: (String?) -> Unit)
+    fun requestMediaDevicePermission(video: Boolean, audio: Boolean, onResult: (String?) -> Unit)
+    fun requestGeolocationPermission(onResult: (String?) -> Unit)
+
+    fun isBrowserNotificationSupported(): Boolean
+    fun getBrowserNotificationPermission(): String
+    fun requestBrowserNotificationPermission(onResult: (String) -> Unit)
+    fun openBrowserNotification(
+        title: String,
+        body: String,
+        iconUrl: String?,
+        tag: String,
+        requireInteraction: Boolean,
+        onClicked: () -> Unit,
+        onClosed: () -> Unit
+    ): Int
+    fun closeBrowserNotification(handleId: Int): Boolean
+
+    fun presentNativeDialog(dialogElement: WebDomElement)
+    fun dismissNativeDialog(dialogElement: WebDomElement)
+
+    fun isAppBadgeSupported(): Boolean
+    fun setAppBadge(badge: String?): Boolean
+
+    val hasNavigatorWakeLockApi: Boolean
+    fun setScreenWakeLockEnabled(enabled: Boolean)
+    fun hasNavigatorClipboardApi(): Boolean
+    fun readBrowserClipboardTextAsync(onResult: (String?) -> Unit)
+    fun writeBrowserClipboardTextAsync(text: String, onComplete: () -> Unit)
 }
 
-internal var lastWebSplashStatusState: String = WebSplashConfig.STATUS_INITIALIZING
-internal var lastWebSplashStatusTypeState: BootstrapType = BootstrapType.NONE
-internal var lastWebSplashProgressState: Int = 0
-internal var lastWebSplashProgressTypeState: BootstrapType = BootstrapType.PRIMARY
-internal var lastWebSplashErrorMessageState: String? = null
-internal var lastWebSplashErrorStackState: String? = null
-internal var lastWebSplashErrorTitleState: String? = null
-internal var isWebSplashFinishedState: Boolean = false
+internal var lastSplashScreenStatusState: String = WebSplashConfig.STATUS_INITIALIZING
+internal var lastSplashScreenStatusTypeState: BootstrapType = BootstrapType.NONE
+internal var lastSplashScreenProgressState: Int = 0
+internal var lastSplashScreenProgressTypeState: BootstrapType = BootstrapType.PRIMARY
+internal var lastSplashScreenErrorMessageState: String? = null
+internal var lastSplashScreenErrorStackState: String? = null
+internal var lastSplashScreenErrorTitleState: String? = null
+internal var isSplashScreenFinishedState: Boolean = false
+internal var cachedClipboardTextState: String? = null
+internal var screenWakeLockDesiredState: Boolean = false
 
-var WebBrowserDomBridge.lastWebSplashStatus: String
-    get() = lastWebSplashStatusState
+var WebBrowserDomBridge.lastSplashScreenStatus: String
+    get() = lastSplashScreenStatusState
     internal set(value) {
-        lastWebSplashStatusState = value
+        lastSplashScreenStatusState = value
     }
 
-var WebBrowserDomBridge.lastWebSplashStatusType: BootstrapType
-    get() = lastWebSplashStatusTypeState
+var WebBrowserDomBridge.lastSplashScreenStatusType: BootstrapType
+    get() = lastSplashScreenStatusTypeState
     internal set(value) {
-        lastWebSplashStatusTypeState = value
+        lastSplashScreenStatusTypeState = value
     }
 
-var WebBrowserDomBridge.lastWebSplashProgress: Int
-    get() = lastWebSplashProgressState
+var WebBrowserDomBridge.lastSplashScreenProgress: Int
+    get() = lastSplashScreenProgressState
     internal set(value) {
-        lastWebSplashProgressState = value
+        lastSplashScreenProgressState = value
     }
 
-var WebBrowserDomBridge.lastWebSplashProgressType: BootstrapType
-    get() = lastWebSplashProgressTypeState
+var WebBrowserDomBridge.lastSplashScreenProgressType: BootstrapType
+    get() = lastSplashScreenProgressTypeState
     internal set(value) {
-        lastWebSplashProgressTypeState = value
+        lastSplashScreenProgressTypeState = value
     }
 
-var WebBrowserDomBridge.lastWebSplashErrorMessage: String?
-    get() = lastWebSplashErrorMessageState
+var WebBrowserDomBridge.lastSplashScreenErrorMessage: String?
+    get() = lastSplashScreenErrorMessageState
     internal set(value) {
-        lastWebSplashErrorMessageState = value
+        lastSplashScreenErrorMessageState = value
     }
 
-var WebBrowserDomBridge.lastWebSplashErrorStack: String?
-    get() = lastWebSplashErrorStackState
+var WebBrowserDomBridge.lastSplashScreenErrorStack: String?
+    get() = lastSplashScreenErrorStackState
     internal set(value) {
-        lastWebSplashErrorStackState = value
+        lastSplashScreenErrorStackState = value
     }
 
-var WebBrowserDomBridge.lastWebSplashErrorTitle: String?
-    get() = lastWebSplashErrorTitleState
+var WebBrowserDomBridge.lastSplashScreenErrorTitle: String?
+    get() = lastSplashScreenErrorTitleState
     internal set(value) {
-        lastWebSplashErrorTitleState = value
+        lastSplashScreenErrorTitleState = value
     }
 
-var WebBrowserDomBridge.isWebSplashFinished: Boolean
-    get() = isWebSplashFinishedState
+var WebBrowserDomBridge.isSplashScreenFinished: Boolean
+    get() = isSplashScreenFinishedState
     internal set(value) {
-        isWebSplashFinishedState = value
+        isSplashScreenFinishedState = value
     }
 
-fun WebBrowserDomBridge.resetHeadlessWebSplashState() {
-    lastWebSplashStatusState = WebSplashConfig.STATUS_INITIALIZING
-    lastWebSplashStatusTypeState = BootstrapType.NONE
-    lastWebSplashProgressState = 0
-    lastWebSplashProgressTypeState = BootstrapType.PRIMARY
-    lastWebSplashErrorMessageState = null
-    lastWebSplashErrorStackState = null
-    lastWebSplashErrorTitleState = null
-    isWebSplashFinishedState = false
+var WebBrowserDomBridge.cachedClipboardText: String?
+    get() = cachedClipboardTextState
+    internal set(value) {
+        cachedClipboardTextState = value
+    }
+
+val WebBrowserDomBridge.isScreenWakeLockDesired: Boolean
+    get() = screenWakeLockDesiredState
+
+fun WebBrowserDomBridge.resetHeadlessClipboardState() {
+    cachedClipboardTextState = null
+}
+
+fun WebBrowserDomBridge.resetHeadlessSplashScreenState() {
+    lastSplashScreenStatusState = WebSplashConfig.STATUS_INITIALIZING
+    lastSplashScreenStatusTypeState = BootstrapType.NONE
+    lastSplashScreenProgressState = 0
+    lastSplashScreenProgressTypeState = BootstrapType.PRIMARY
+    lastSplashScreenErrorMessageState = null
+    lastSplashScreenErrorStackState = null
+    lastSplashScreenErrorTitleState = null
+    isSplashScreenFinishedState = false
 }
 
 private var deferSimulatedImageLoadsFlag: Boolean = false
@@ -331,27 +390,99 @@ fun WebBrowserDomBridge.dispatchStorageEvent(key: String?, newValue: String?) {
 }
 
 private val preloadedDataUrlsByKey = linkedMapOf<String, String>()
+private val preloadedUrlsByKey = linkedMapOf<String, String>()
+private val preloadedKindsByKey = linkedMapOf<String, String>()
+private val preloadedImageReadyByKey = linkedMapOf<String, Boolean>()
+private val preloadedImageDimsByKey = linkedMapOf<String, Pair<Int, Int>>()
 private val preloadedBytesByKey = linkedMapOf<String, ByteArray>()
 private val preloadedTextsByKey = linkedMapOf<String, String>()
 private val preloadedMimeTypesByKey = linkedMapOf<String, String>()
 
+private fun isExternalOrInlineResourceKey(rawKey: String): Boolean =
+    rawKey.startsWith("http://", ignoreCase = true) ||
+        rawKey.startsWith("https://", ignoreCase = true) ||
+        rawKey.startsWith("blob:", ignoreCase = true) ||
+        rawKey.startsWith("data:", ignoreCase = true)
+
 internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
     val trimmed = rawKey.trim()
     if (trimmed.isEmpty()) return emptyList()
+    if (isExternalOrInlineResourceKey(trimmed)) {
+        return listOf(trimmed)
+    }
+
     val keys = linkedSetOf<String>()
     keys.add(trimmed)
     keys.add(trimmed.lowercase())
 
     val noQuery = trimmed.substringBefore('?').substringBefore('#')
-    keys.add(noQuery)
+    if (noQuery.isNotEmpty()) {
+        keys.add(noQuery)
+        keys.add(noQuery.lowercase())
+    }
     val clean = noQuery.replace('\\', '/').removePrefix("./").removePrefix("/")
     if (clean.isNotEmpty()) {
         keys.add(clean)
         keys.add(clean.lowercase())
-        keys.add("res://$clean")
-        keys.add("app/$clean")
-        keys.add("gui/$clean")
-        keys.add("res/$clean")
+        if (!clean.startsWith("res://", ignoreCase = true)) {
+            keys.add("res://$clean")
+        }
+    }
+
+    val afterScheme = if (clean.startsWith("res://", ignoreCase = true)) clean.substring(6) else clean
+    if (clean.startsWith("res://", ignoreCase = true) && afterScheme.isNotEmpty()) {
+        keys.add(afterScheme)
+        keys.add(afterScheme.lowercase())
+    }
+
+    // Add exact numeric ID & scoped canonical path/stem matches BEFORE unscoped fallbacks
+    try {
+        val table = com.nexustools.genericui.res.Resources.activeTable
+        val numericId = afterScheme.toIntOrNull()
+        val matchedResId = (numericId?.let { table.findResourceId(it) })
+            ?: (if (clean.startsWith("res://", ignoreCase = true)) table.findResourceId(clean) else null)
+            ?: (if ('/' in afterScheme) table.findResourceId(afterScheme) else null)
+            ?: table.findResourceId(com.nexustools.genericui.resources.ResourceType.DRAWABLE, afterScheme)
+            ?: table.getDrawableByName(afterScheme)?.resId
+        if (matchedResId != null) {
+            keys.add(matchedResId.id.toString())
+            keys.add("res://${matchedResId.id}")
+            keys.add("res://${matchedResId.canonicalRelativePath}")
+            keys.add(matchedResId.canonicalRelativePath)
+            keys.add(matchedResId.canonicalRelativePath.lowercase())
+            keys.add(matchedResId.canonicalStem)
+            keys.add(matchedResId.canonicalStem.lowercase())
+            keys.add("res://${matchedResId.canonicalStem}")
+            keys.add("res://${matchedResId.type.directoryName}/${matchedResId.name}")
+            val rel = matchedResId.relativePath.replace('\\', '/').trimStart('/')
+            if (rel.isNotEmpty()) {
+                keys.add(rel)
+                keys.add(rel.lowercase())
+                keys.add("res://$rel")
+            }
+        }
+    } catch (_: Throwable) {
+        // Ignore if active resource table has not been initialized yet
+    }
+
+    // Scoped path stem (e.g. app/drawable/ic_play or gui/ext/ui/overlay/drawable/ic_play)
+    if ('/' in afterScheme) {
+        val lastSlash = afterScheme.lastIndexOf('/')
+        val lastDot = afterScheme.lastIndexOf('.')
+        if (lastDot > lastSlash) {
+            val scopedStem = afterScheme.substring(0, lastDot)
+            keys.add(scopedStem)
+            keys.add(scopedStem.lowercase())
+            keys.add("res://$scopedStem")
+        }
+    }
+
+    if (clean.isNotEmpty() && !clean.startsWith("res://", ignoreCase = true)) {
+        if (!clean.startsWith("app/", ignoreCase = true) && !clean.startsWith("gui/", ignoreCase = true) && !clean.startsWith("res/", ignoreCase = true)) {
+            keys.add("app/$clean")
+            keys.add("gui/$clean")
+            keys.add("res/$clean")
+        }
     }
 
     if (clean.endsWith(".scss", ignoreCase = true) || clean.endsWith(".sass", ignoreCase = true)) {
@@ -360,23 +491,18 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
         keys.add(cssVariant.lowercase())
     }
 
-    if (clean.startsWith("res://", ignoreCase = true)) {
-        val afterScheme = clean.substring(6)
-        if (afterScheme.isNotEmpty()) {
-            keys.add(afterScheme)
-            keys.add(afterScheme.lowercase())
-            val typePart = afterScheme.substringBefore('/', "")
-            val namePart = afterScheme.substringAfter('/', "")
-            if (namePart.isNotEmpty()) {
-                keys.add(namePart)
-                keys.add(namePart.lowercase())
-                keys.add("@$typePart/$namePart")
-                if (typePart.equals("style", ignoreCase = true)) {
-                    keys.add("styles/$namePart.css")
-                    keys.add("styles/$namePart.scss")
-                } else if (typePart.isNotEmpty()) {
-                    keys.add("assets/$typePart/$namePart")
-                }
+    if (clean.startsWith("res://", ignoreCase = true) && afterScheme.isNotEmpty()) {
+        val typePart = afterScheme.substringBefore('/', "")
+        val namePart = afterScheme.substringAfter('/', "")
+        if (namePart.isNotEmpty()) {
+            keys.add(namePart)
+            keys.add(namePart.lowercase())
+            keys.add("@$typePart/$namePart")
+            if (typePart.equals("style", ignoreCase = true)) {
+                keys.add("styles/$namePart.css")
+                keys.add("styles/$namePart.scss")
+            } else if (typePart.isNotEmpty() && !typePart.equals("app", ignoreCase = true) && !typePart.equals("gui", ignoreCase = true)) {
+                keys.add("assets/$typePart/$namePart")
             }
         }
     } else if (clean.startsWith("@") && clean.contains('/')) {
@@ -390,7 +516,7 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
         }
     }
 
-    val fileName = clean.substringAfterLast('/')
+    val fileName = afterScheme.substringAfterLast('/')
     val stem = fileName.substringBeforeLast('.')
     if (fileName.isNotEmpty()) {
         keys.add(fileName)
@@ -400,7 +526,7 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
         keys.add(stem)
         keys.add(stem.lowercase())
         when {
-            clean.startsWith("styles/", ignoreCase = true) ||
+            afterScheme.startsWith("styles/", ignoreCase = true) ||
                 fileName.endsWith(".css", ignoreCase = true) ||
                 fileName.endsWith(".scss", ignoreCase = true) ||
                 fileName.endsWith(".sass", ignoreCase = true) -> {
@@ -409,26 +535,26 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
                 keys.add("@style/$stem")
                 keys.add("styles/$stem.css")
             }
-            clean.startsWith("assets/drawable/", ignoreCase = true) ||
-                clean.startsWith("drawable/", ignoreCase = true) -> {
+            afterScheme.startsWith("assets/drawable/", ignoreCase = true) ||
+                afterScheme.startsWith("drawable/", ignoreCase = true) -> {
                 keys.add("drawable/$stem")
                 keys.add("res://drawable/$stem")
                 keys.add("@drawable/$stem")
             }
-            clean.startsWith("assets/font/", ignoreCase = true) ||
-                clean.startsWith("font/", ignoreCase = true) -> {
+            afterScheme.startsWith("assets/font/", ignoreCase = true) ||
+                afterScheme.startsWith("font/", ignoreCase = true) -> {
                 keys.add("font/$stem")
                 keys.add("res://font/$stem")
                 keys.add("@font/$stem")
             }
-            clean.startsWith("assets/xml/", ignoreCase = true) ||
-                clean.startsWith("xml/", ignoreCase = true) -> {
+            afterScheme.startsWith("assets/xml/", ignoreCase = true) ||
+                afterScheme.startsWith("xml/", ignoreCase = true) -> {
                 keys.add("xml/$stem")
                 keys.add("res://xml/$stem")
                 keys.add("@xml/$stem")
             }
-            clean.startsWith("assets/raw/", ignoreCase = true) ||
-                clean.startsWith("raw/", ignoreCase = true) -> {
+            afterScheme.startsWith("assets/raw/", ignoreCase = true) ||
+                afterScheme.startsWith("raw/", ignoreCase = true) -> {
                 keys.add("raw/$stem")
                 keys.add("res://raw/$stem")
                 keys.add("@raw/$stem")
@@ -436,51 +562,120 @@ internal fun expandPreloadedResourceLookupKeys(rawKey: String): List<String> {
         }
     }
 
-    try {
-        val table = com.nexustools.genericui.res.Resources.activeTable
-        val matchedResId = table.findResourceId(com.nexustools.genericui.resources.ResourceType.DRAWABLE, clean)
-            ?: table.getDrawableByName(clean)?.resId
-            ?: if (stem.isNotEmpty()) {
-                table.findResourceId(com.nexustools.genericui.resources.ResourceType.DRAWABLE, stem)
-                    ?: table.getDrawableByName(stem)?.resId
-            } else null
-        if (matchedResId != null) {
-            keys.add(matchedResId.name)
-            keys.add(matchedResId.toResourceUri())
-            keys.add("drawable/${matchedResId.name}")
-            keys.add("assets/drawable/${matchedResId.name}")
-            keys.add(matchedResId.canonicalRelativePath)
-            keys.add(matchedResId.canonicalRelativePath.lowercase())
-            val rel = matchedResId.relativePath.replace('\\', '/').trimStart('/')
-            if (rel.isNotEmpty()) {
-                keys.add(rel)
-                keys.add(rel.lowercase())
-                keys.add("app/$rel")
-                keys.add("res/$rel")
-                keys.add("res://$rel")
-                keys.add("assets/drawable/$rel")
-                keys.add("app/assets/drawable/$rel")
-                keys.add("res/assets/drawable/$rel")
-                keys.add("res://assets/drawable/$rel")
-                val relFileName = rel.substringAfterLast('/')
-                if (relFileName.isNotEmpty()) {
-                    keys.add(relFileName)
-                    keys.add(relFileName.lowercase())
-                    keys.add("app/$relFileName")
-                    keys.add("res/$relFileName")
-                    keys.add("drawable/$relFileName")
-                    keys.add("assets/drawable/$relFileName")
-                    keys.add("app/assets/drawable/$relFileName")
-                    keys.add("res/assets/drawable/$relFileName")
-                    keys.add("res://assets/drawable/$relFileName")
-                }
-            }
+    return keys.toList()
+}
+
+internal fun expandPreloadedResourceRegistrationKeys(rawKey: String): Pair<List<String>, List<String>> {
+    val trimmed = rawKey.trim()
+    if (trimmed.isEmpty()) return emptyList<String>() to emptyList()
+    if (isExternalOrInlineResourceKey(trimmed)) {
+        return listOf(trimmed) to emptyList()
+    }
+    val scoped = linkedSetOf<String>()
+    val unscoped = linkedSetOf<String>()
+
+    scoped.add(trimmed)
+    scoped.add(trimmed.lowercase())
+    val noQuery = trimmed.substringBefore('?').substringBefore('#')
+    if (noQuery.isNotEmpty()) {
+        scoped.add(noQuery)
+        scoped.add(noQuery.lowercase())
+    }
+    val clean = noQuery.replace('\\', '/').removePrefix("./").removePrefix("/")
+    val afterScheme = if (clean.startsWith("res://", ignoreCase = true)) clean.substring(6) else clean
+    if (clean.isNotEmpty()) {
+        scoped.add(clean)
+        scoped.add(clean.lowercase())
+        if (!clean.startsWith("res://", ignoreCase = true)) {
+            scoped.add("res://$clean")
+        } else if (afterScheme.isNotEmpty()) {
+            scoped.add(afterScheme)
+            scoped.add(afterScheme.lowercase())
         }
-    } catch (_: Throwable) {
-        // Ignore if active resource table has not been initialized yet
+    }
+    if ('/' in afterScheme) {
+        val lastSlash = afterScheme.lastIndexOf('/')
+        val lastDot = afterScheme.lastIndexOf('.')
+        if (lastDot > lastSlash) {
+            val stemPath = afterScheme.substring(0, lastDot)
+            scoped.add(stemPath)
+            scoped.add(stemPath.lowercase())
+            scoped.add("res://$stemPath")
+        }
+    }
+    if (clean.endsWith(".scss", ignoreCase = true) || clean.endsWith(".sass", ignoreCase = true)) {
+        val cssVariant = clean.dropLast(5) + ".css"
+        scoped.add(cssVariant)
+        scoped.add(cssVariant.lowercase())
     }
 
-    return keys.toList()
+    val fileName = afterScheme.substringAfterLast('/')
+    val stem = fileName.substringBeforeLast('.')
+    if (fileName.isNotEmpty() && fileName !in scoped) {
+        unscoped.add(fileName)
+        unscoped.add(fileName.lowercase())
+    }
+    if (stem.isNotEmpty() && !stem.startsWith("res:") && stem !in scoped) {
+        unscoped.add(stem)
+        unscoped.add(stem.lowercase())
+        if (afterScheme.contains("/drawable/", ignoreCase = true) ||
+            afterScheme.startsWith("drawable/", ignoreCase = true) ||
+            fileName.endsWith(".svg", ignoreCase = true) ||
+            fileName.endsWith(".png", ignoreCase = true) ||
+            fileName.endsWith(".jpg", ignoreCase = true) ||
+            fileName.endsWith(".jpeg", ignoreCase = true) ||
+            fileName.endsWith(".webp", ignoreCase = true) ||
+            fileName.endsWith(".gif", ignoreCase = true)
+        ) {
+            unscoped.add("drawable/$stem")
+            unscoped.add("res://drawable/$stem")
+            unscoped.add("@drawable/$stem")
+        } else if (afterScheme.contains("/styles/", ignoreCase = true) ||
+            afterScheme.startsWith("styles/", ignoreCase = true) ||
+            fileName.endsWith(".css", ignoreCase = true) ||
+            fileName.endsWith(".scss", ignoreCase = true)
+        ) {
+            unscoped.add("style/$stem")
+            unscoped.add("res://style/$stem")
+            unscoped.add("@style/$stem")
+            unscoped.add("styles/$stem.css")
+        }
+    }
+    return scoped.toList() to unscoped.toList()
+}
+
+internal fun expandNodeStagedResourceCandidatePaths(relativePath: String): List<String> {
+    val noQuery = relativePath.trim()
+        .substringBefore('?')
+        .substringBefore('#')
+        .trim()
+    if (noQuery.isEmpty()) return emptyList()
+    val withoutScheme = if (noQuery.startsWith("res://", ignoreCase = true)) {
+        noQuery.substring(6)
+    } else {
+        noQuery
+    }
+    if (withoutScheme.contains(':')) return emptyList()
+    var clean = withoutScheme.replace('\\', '/').trimStart('/')
+    while (clean.startsWith("./")) {
+        clean = clean.removePrefix("./").trimStart('/')
+    }
+    if (clean.isEmpty()) return emptyList()
+    val candidates = linkedSetOf<String>()
+    candidates.add(clean)
+    if (clean.startsWith("res/", ignoreCase = true)) {
+        val withoutRes = clean.substring(4).trimStart('/')
+        if (withoutRes.isNotEmpty()) {
+            candidates.add(withoutRes)
+            if (!withoutRes.contains('/')) {
+                candidates.add("app/$withoutRes")
+            }
+        }
+    }
+    if (!clean.contains('/')) {
+        candidates.add("app/$clean")
+    }
+    return candidates.toList()
 }
 
 internal fun resolvePreloadedImageCanvasDimensions(
@@ -525,15 +720,96 @@ internal fun registerPreloadedResourceInMemory(
     } else {
         null
     }
-    for (candidate in expandPreloadedResourceLookupKeys(key)) {
+    val kind = when {
+        resolvedMime.startsWith("image/", ignoreCase = true) -> "image"
+        resolvedMime.equals("text/css", ignoreCase = true) -> "style"
+        else -> "deferred"
+    }
+    val (scopedKeys, unscopedKeys) = expandPreloadedResourceRegistrationKeys(key)
+    for (candidate in scopedKeys) {
         preloadedDataUrlsByKey[candidate] = dataUrl
+        preloadedUrlsByKey[candidate] = dataUrl
+        preloadedKindsByKey[candidate] = kind
+        preloadedImageReadyByKey[candidate] = (kind == "image")
         preloadedBytesByKey[candidate] = bytes
         preloadedMimeTypesByKey[candidate] = resolvedMime
         if (resolvedText != null) {
             preloadedTextsByKey[candidate] = resolvedText
         }
     }
+    for (candidate in unscopedKeys) {
+        if (candidate !in preloadedDataUrlsByKey) preloadedDataUrlsByKey[candidate] = dataUrl
+        if (candidate !in preloadedUrlsByKey) preloadedUrlsByKey[candidate] = dataUrl
+        if (candidate !in preloadedKindsByKey) preloadedKindsByKey[candidate] = kind
+        if (candidate !in preloadedImageReadyByKey) preloadedImageReadyByKey[candidate] = (kind == "image")
+        if (candidate !in preloadedBytesByKey) preloadedBytesByKey[candidate] = bytes
+        if (candidate !in preloadedMimeTypesByKey) preloadedMimeTypesByKey[candidate] = resolvedMime
+        if (resolvedText != null && candidate !in preloadedTextsByKey) {
+            preloadedTextsByKey[candidate] = resolvedText
+        }
+    }
     return Triple(resolvedMime, dataUrl, resolvedText)
+}
+
+internal fun registerPreloadedResourceUrlInMemory(
+    key: String,
+    url: String,
+    mimeType: String,
+    kind: String,
+    loaded: Boolean,
+    naturalWidth: Int,
+    naturalHeight: Int
+) {
+    val (scopedKeys, unscopedKeys) = expandPreloadedResourceRegistrationKeys(key)
+    val resolvedMime = mimeType.trim().ifEmpty { DataUrlCodec.guessMimeType(key) }
+    val dims = if (naturalWidth > 0 && naturalHeight > 0) naturalWidth to naturalHeight else null
+    for (candidate in scopedKeys) {
+        preloadedUrlsByKey[candidate] = url
+        preloadedKindsByKey[candidate] = kind
+        preloadedImageReadyByKey[candidate] = loaded
+        preloadedMimeTypesByKey[candidate] = resolvedMime
+        if (dims != null) preloadedImageDimsByKey[candidate] = dims
+    }
+    for (candidate in unscopedKeys) {
+        if (candidate !in preloadedUrlsByKey) preloadedUrlsByKey[candidate] = url
+        if (candidate !in preloadedKindsByKey) preloadedKindsByKey[candidate] = kind
+        if (candidate !in preloadedImageReadyByKey) preloadedImageReadyByKey[candidate] = loaded
+        if (candidate !in preloadedMimeTypesByKey) preloadedMimeTypesByKey[candidate] = resolvedMime
+        if (dims != null && candidate !in preloadedImageDimsByKey) preloadedImageDimsByKey[candidate] = dims
+    }
+}
+
+internal fun getPreloadedUrlFromMemory(key: String): String? {
+    for (candidate in expandPreloadedResourceLookupKeys(key)) {
+        preloadedUrlsByKey[candidate]?.let { return it }
+        preloadedDataUrlsByKey[candidate]?.let { return it }
+    }
+    return null
+}
+
+internal fun getPreloadedImageUrlFromMemory(key: String): String? {
+    for (candidate in expandPreloadedResourceLookupKeys(key)) {
+        val kind = preloadedKindsByKey[candidate]
+        val mime = preloadedMimeTypesByKey[candidate]
+        if (kind == "image" || (mime != null && mime.startsWith("image/", ignoreCase = true))) {
+            (preloadedUrlsByKey[candidate] ?: preloadedDataUrlsByKey[candidate])?.let { return it }
+        }
+    }
+    return null
+}
+
+internal fun isPreloadedImageReadyFromMemory(key: String): Boolean {
+    for (candidate in expandPreloadedResourceLookupKeys(key)) {
+        if (preloadedImageReadyByKey[candidate] == true) return true
+    }
+    return false
+}
+
+internal fun getPreloadedImageDimensionsFromMemory(key: String): Pair<Int, Int>? {
+    for (candidate in expandPreloadedResourceLookupKeys(key)) {
+        preloadedImageDimsByKey[candidate]?.let { return it }
+    }
+    return null
 }
 
 internal fun getPreloadedDataUrlFromMemory(key: String): String? {
@@ -566,7 +842,7 @@ internal fun getPreloadedTextFromMemory(key: String): String? {
 
 internal fun hasPreloadedResourceInMemory(key: String): Boolean {
     for (candidate in expandPreloadedResourceLookupKeys(key)) {
-        if (candidate in preloadedDataUrlsByKey || candidate in preloadedBytesByKey || candidate in preloadedTextsByKey) {
+        if (candidate in preloadedUrlsByKey || candidate in preloadedDataUrlsByKey || candidate in preloadedBytesByKey || candidate in preloadedTextsByKey) {
             return true
         }
     }
@@ -574,6 +850,10 @@ internal fun hasPreloadedResourceInMemory(key: String): Boolean {
 }
 
 internal fun clearPreloadedResourcesInMemory() {
+    preloadedUrlsByKey.clear()
+    preloadedKindsByKey.clear()
+    preloadedImageReadyByKey.clear()
+    preloadedImageDimsByKey.clear()
     preloadedDataUrlsByKey.clear()
     preloadedBytesByKey.clear()
     preloadedTextsByKey.clear()
@@ -1125,10 +1405,27 @@ var WebBrowserDomBridge.focusedModalElement: WebDomElement?
         focusedModalElementState = value
     }
 
+internal fun findEnclosingWebBaseNativeImpl(element: WebDomElement): WebBaseNativeImpl? {
+    var cur: WebDomElement? = element
+    while (cur != null) {
+        val owner = cur.ownerNativeImpl as? WebBaseNativeImpl
+        if (owner != null) return owner
+        cur = cur.parent
+    }
+    return null
+}
+
 private fun isElementVisibleForFocus(element: WebDomElement): Boolean {
     var cur: WebDomElement? = element
     while (cur != null) {
-        if (cur.getStyle("display") == "none" || cur.getStyle("visibility") == "hidden" || cur.enumClasses.contains("d-none") || cur.classList.contains("d-none")) {
+        if (
+            cur.getStyle("display") == "none" ||
+            cur.getStyle("visibility") == "hidden" ||
+            cur.enumClasses.contains("d-none") ||
+            cur.classList.contains("d-none") ||
+            cur.hasAttribute("inert") ||
+            (cur.ownerNativeImpl as? WebBaseNativeImpl)?.isFocusable() == false
+        ) {
             return false
         }
         cur = cur.parent
@@ -1334,4 +1631,31 @@ internal fun dispatchHeadlessPointerCaptureUp(event: com.nexustools.genericui.ev
     val up = activeHeadlessPointerCaptureUp ?: return false
     up(event)
     return true
+}
+
+internal var headlessAppBadgeHandler: ((badge: String?) -> Boolean)? = null
+internal var headlessDocumentThemeState: String = "dark"
+internal var headlessDocumentColorSchemeState: String = "dark"
+internal val headlessDocumentThemeClassesState = linkedSetOf("bs-theme-dark")
+
+internal fun recordDocumentThemeState(theme: String): String {
+    val resolved = if (theme.trim().lowercase() == "light") "light" else "dark"
+    headlessDocumentThemeState = resolved
+    headlessDocumentColorSchemeState = resolved
+    headlessDocumentThemeClassesState.clear()
+    headlessDocumentThemeClassesState.add(if (resolved == "light") "bs-theme-light" else "bs-theme-dark")
+    return resolved
+}
+
+val WebBrowserDomBridge.lastDocumentTheme: String
+    get() = headlessDocumentThemeState
+
+val WebBrowserDomBridge.lastDocumentColorScheme: String
+    get() = headlessDocumentColorSchemeState
+
+val WebBrowserDomBridge.lastDocumentThemeClasses: Set<String>
+    get() = headlessDocumentThemeClassesState.toSet()
+
+internal fun WebBrowserDomBridge.setAppBadgeHandlerForTests(handler: ((badge: String?) -> Boolean)?) {
+    headlessAppBadgeHandler = handler
 }

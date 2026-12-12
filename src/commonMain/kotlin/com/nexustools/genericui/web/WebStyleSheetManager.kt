@@ -94,6 +94,7 @@ object WebStyleSheetManager {
      */
     fun resolveCssHref(resourceId: ResourceID): String {
         if (isBuiltInStyleSheetResourceId(resourceId)) {
+            resolvePreloadedExternalCssUrlForResource(resourceId)?.let { return it }
             return when (resourceId.id) {
                 Resources.GENERICUI.id -> WebNamespaceSpec.DEFAULT_GENERICUI_CSS_FILENAME
                 Resources.BOOTSTRAP.id -> WebNamespaceSpec.DEFAULT_BOOTSTRAP_CSS_URL
@@ -102,7 +103,20 @@ object WebStyleSheetManager {
             }
         }
 
+        resolvePreloadedExternalCssUrlForResource(resourceId)?.let { return it }
+
         val resolvedFromResolver = WebResourceResolverImpl.resolveResourceUrl(resourceId)
+        if (!DataUrlCodec.isDataUrl(resolvedFromResolver) && resolvedFromResolver.isNotBlank()) {
+            val candidates = listOf(resourceId.canonicalRelativePath, resourceId.relativePath)
+            for (c in candidates) {
+                if (c.isNotBlank()) {
+                    val preloaded = WebBrowserDomBridge.getPreloadedResourceUrl(c)
+                    if (!preloaded.isNullOrBlank() && !DataUrlCodec.isDataUrl(preloaded)) {
+                        return preloaded
+                    }
+                }
+            }
+        }
         if (DataUrlCodec.isDataUrl(resolvedFromResolver)) {
             return ensureCssDataUrl(resolvedFromResolver)
         }
@@ -197,6 +211,11 @@ object WebStyleSheetManager {
      * for a [PrecompiledStyleSheet].
      */
     fun resolveCssHref(styleSheet: PrecompiledStyleSheet): String {
+        for (candidate in listOf(styleSheet.cssResourcePath, styleSheet.sourcePath, styleSheet.name)) {
+            if (candidate.isNotBlank()) {
+                resolvePreloadedExternalCssUrlByPath(candidate)?.let { return it }
+            }
+        }
         canonicalBuiltInHref(styleSheet.cssResourcePath)?.let { canonical ->
             if (isBuiltInStyleSheetFileName(canonical)) {
                 return canonical
@@ -330,6 +349,45 @@ object WebStyleSheetManager {
         return sb.toString()
     }
 
+    private fun resolvePreloadedExternalCssUrlByPath(pathOrKey: String): String? {
+        val trimmed = pathOrKey.trim()
+        if (trimmed.isEmpty() || DataUrlCodec.isDataUrl(trimmed)) return null
+        val norm = normalizeCssHref(trimmed)
+        val candidates = linkedSetOf(trimmed, norm)
+        if (norm.isNotEmpty() && !norm.startsWith("app/") && !norm.startsWith("gui/")) {
+            candidates.add("app/$norm")
+            candidates.add("gui/$norm")
+        }
+        for (key in candidates) {
+            if (key.isBlank()) continue
+            val url = WebBrowserDomBridge.getPreloadedResourceUrl(key)
+            if (!url.isNullOrBlank() && !DataUrlCodec.isDataUrl(url)) {
+                return url
+            }
+        }
+        return null
+    }
+
+    private fun resolvePreloadedExternalCssUrlForResource(resourceId: ResourceID): String? {
+        val registeredSheet = StyleSheetRegistry.resolveByResourceId(resourceId)
+            ?: Resources.getStyleSheet(resourceId)
+        val tableEntry = Resources.activeTable.findResourceId(resourceId.id) ?: resourceId
+        val candidates = listOfNotNull(
+            resourceId.id.toString(),
+            tableEntry.canonicalRelativePath.takeIf { it.isNotBlank() },
+            resourceId.canonicalRelativePath.takeIf { it.isNotBlank() },
+            tableEntry.relativePath.takeIf { it.isNotBlank() },
+            resourceId.relativePath.takeIf { it.isNotBlank() },
+            registeredSheet?.cssResourcePath?.takeIf { it.isNotBlank() },
+            registeredSheet?.sourcePath?.takeIf { it.isNotBlank() },
+            tableEntry.name.takeIf { it.isNotBlank() }?.let { "styles/$it.css" }
+        )
+        for (candidate in candidates) {
+            resolvePreloadedExternalCssUrlByPath(candidate)?.let { return it }
+        }
+        return null
+    }
+
     private fun resolvePreloadedCssDataUrlByPath(pathOrKey: String): String? {
         val keys = listOf(pathOrKey, normalizeCssHref(pathOrKey))
         for (key in keys) {
@@ -370,10 +428,25 @@ object WebStyleSheetManager {
                 WebNamespaceSpec.DEFAULT_GENERICUI_CSS_FILENAME -> "genericui-css"
                 WebNamespaceSpec.DEFAULT_BOOTSTRAP_CSS_URL -> "genericui-bootstrap-css"
                 WebNamespaceSpec.DEFAULT_BOOTSTRAP_ICONS_CSS_URL -> "genericui-bootstrap-icons-css"
+                "gui/genericui-theme.css" -> "genericui-build-theme-css"
                 else -> "genericui-stylesheet-$builtIn"
             }
         }
-        val normalized = normalizeCssHref(href)
+        val trimmedHref = href.trim()
+        val normalized = if (DataUrlCodec.isDataUrl(trimmedHref)) {
+            trimmedHref
+        } else {
+            normalizeCssHref(trimmedHref.substringBefore('?').substringBefore('#'))
+        }
+        canonicalBuiltInHref(normalized)?.let { builtIn ->
+            return when (builtIn) {
+                WebNamespaceSpec.DEFAULT_GENERICUI_CSS_FILENAME -> "genericui-css"
+                WebNamespaceSpec.DEFAULT_BOOTSTRAP_CSS_URL -> "genericui-bootstrap-css"
+                WebNamespaceSpec.DEFAULT_BOOTSTRAP_ICONS_CSS_URL -> "genericui-bootstrap-icons-css"
+                "gui/genericui-theme.css" -> "genericui-build-theme-css"
+                else -> "genericui-stylesheet-$builtIn"
+            }
+        }
         if (DataUrlCodec.isDataUrl(normalized)) {
             val hash = WebSha1Hasher.sha1Hex(normalized).take(16)
             return "genericui-stylesheet-data-$hash"
@@ -394,7 +467,7 @@ object WebStyleSheetManager {
     ): PrecompiledStyleSheet {
         val isBuiltIn = isBuiltInStyleSheetResourceId(resourceId)
         val resolvedText = WebResourceResolverImpl.resolveText(resourceId)
-            ?: resolvePreloadedCssDataUrlByPath(resourceId.toResourceUri())?.let { DataUrlCodec.decodeUtf8Text(it) }
+            ?: resolvePreloadedCssDataUrlByPath(resourceId.canonicalRelativePath)?.let { DataUrlCodec.decodeUtf8Text(it) }
             ?: resolvePreloadedCssDataUrlByPath(resourceId.name)?.let { DataUrlCodec.decodeUtf8Text(it) }
 
         val existingSheet = StyleSheetRegistry.resolveByResourceId(resourceId)
@@ -413,10 +486,11 @@ object WebStyleSheetManager {
             else -> CssStyleSheet.empty()
         }
 
-        val href = if (!isBuiltIn && cssText.isNotBlank()) {
-            DataUrlCodec.encodeUtf8Text(cssText, "text/css")
-        } else {
-            resolveCssHref(resourceId)
+        val preloadedExternalUrl = resolvePreloadedExternalCssUrlForResource(resourceId)
+        val href = when {
+            preloadedExternalUrl != null -> preloadedExternalUrl
+            !isBuiltIn && cssText.isNotBlank() -> DataUrlCodec.encodeUtf8Text(cssText, "text/css")
+            else -> resolveCssHref(resourceId)
         }
 
         val logicalName = resourceId.name.ifBlank { existingSheet?.name ?: "style_${resourceId.id}" }
@@ -427,7 +501,7 @@ object WebStyleSheetManager {
             override val styleSheet: CssStyleSheet = parsedCss
             override val rawCss: String = if (isBuiltIn) "" else cssText
             override val cssResourcePath: String = cssPath
-            override val sourcePath: String = resourceId.toResourceUri()
+            override val sourcePath: String = resourceId.canonicalRelativePath
         }
 
         Resources.activeTable.registerStyleSheet(resourceId, precompiled)
@@ -447,15 +521,16 @@ object WebStyleSheetManager {
         pathOrHref: String,
         rootElement: WebDomElement? = WebApplicationImpl.activeApplication?.nativeApplication
     ): WebDomElement? {
+        val preloadedExternalUrl = resolvePreloadedExternalCssUrlByPath(pathOrHref)
         val builtInHref = canonicalBuiltInHref(pathOrHref)
-        val preloadedDataUrl = if (builtInHref != null) {
+        val preloadedDataUrl = if (preloadedExternalUrl != null || builtInHref != null) {
             null
         } else if (DataUrlCodec.isDataUrl(pathOrHref.trim())) {
             ensureCssDataUrl(pathOrHref.trim())
         } else {
             resolvePreloadedCssDataUrlByPath(pathOrHref)
         }
-        val href = builtInHref ?: preloadedDataUrl ?: normalizeCssHref(pathOrHref)
+        val href = preloadedExternalUrl ?: builtInHref ?: preloadedDataUrl ?: normalizeCssHref(pathOrHref)
         if (href.isEmpty()) return null
 
         if (DataUrlCodec.isDataUrl(href)) {
@@ -491,12 +566,70 @@ object WebStyleSheetManager {
         return activeLinksByHref[href]
     }
 
+    private fun isThemeStyleSheetSpec(sheet: PrecompiledStyleSheet): Boolean {
+        if (canonicalBuiltInHref(sheet.cssResourcePath) == "gui/genericui-theme.css" ||
+            canonicalBuiltInHref(sheet.sourcePath) == "gui/genericui-theme.css"
+        ) {
+            return true
+        }
+        val normName = sheet.name.trim().lowercase()
+        return normName == "genericui-theme" || normName == "genericuigeneratedtheme"
+    }
+
+    private fun isAppStyleSheetSpec(sheet: PrecompiledStyleSheet): Boolean {
+        val css = sheet.cssResourcePath.trim().replace('\\', '/').lowercase().removePrefix("/")
+        val src = sheet.sourcePath.trim().replace('\\', '/').lowercase().removePrefix("/")
+        return css.startsWith("app/") || src.startsWith("app/") || src.startsWith("res://app/")
+    }
+
+    private fun isLibraryStyleSheetSpec(sheet: PrecompiledStyleSheet): Boolean {
+        if (isThemeStyleSheetSpec(sheet) || isAppStyleSheetSpec(sheet)) return false
+        val isBuiltIn = isBuiltInStyleSheetFileName(sheet.cssResourcePath) ||
+            isBuiltInStyleSheetFileName(sheet.name) ||
+            isBuiltInStyleSheetFileName("${sheet.name}.css")
+        if (isBuiltIn) return false
+        val css = sheet.cssResourcePath.trim().replace('\\', '/').lowercase().removePrefix("/")
+        val src = sheet.sourcePath.trim().replace('\\', '/').lowercase().removePrefix("/")
+        val normName = sheet.name.trim().lowercase()
+        return css.startsWith("gui/") ||
+            src.startsWith("gui/") ||
+            src.startsWith("res://gui/") ||
+            normName == "style" ||
+            normName.startsWith("module_") ||
+            css.endsWith("/style.css") ||
+            css == "style.css"
+    }
+
+    private fun linkOrderTier(href: String, isLibraryStyleSheet: Boolean = false): Int {
+        val builtIn = canonicalBuiltInHref(href)
+        return when {
+            builtIn == WebNamespaceSpec.DEFAULT_BOOTSTRAP_CSS_URL ||
+                builtIn == WebNamespaceSpec.DEFAULT_GENERICUI_CSS_FILENAME ||
+                builtIn == WebNamespaceSpec.DEFAULT_BOOTSTRAP_ICONS_CSS_URL -> 0
+            isLibraryStyleSheet -> 1
+            builtIn == "gui/genericui-theme.css" -> 2
+            else -> 3
+        }
+    }
+
+    private val activeLinkTiersByHref = linkedMapOf<String, Int>()
+
     /**
      * Adds or updates a `<link rel="stylesheet" href="...">` element for [styleSheet].
      */
     fun addStyleSheet(
         styleSheet: PrecompiledStyleSheet,
         rootElement: WebDomElement? = WebApplicationImpl.activeApplication?.nativeApplication
+    ): WebDomElement? = addStyleSheetInternal(
+        styleSheet = styleSheet,
+        rootElement = rootElement,
+        isLibraryStyleSheet = isLibraryStyleSheetSpec(styleSheet)
+    )
+
+    private fun addStyleSheetInternal(
+        styleSheet: PrecompiledStyleSheet,
+        rootElement: WebDomElement?,
+        isLibraryStyleSheet: Boolean
     ): WebDomElement? {
         val href = resolveCssHref(styleSheet)
         if (href.isEmpty()) return null
@@ -515,15 +648,17 @@ object WebStyleSheetManager {
         } else if (styleSheet.styleSheet.rules.isNotEmpty() || styleSheet.styleSheet.keyframes.isNotEmpty()) {
             parsedStyleSheetsByHref[href] = styleSheet.styleSheet.filterForBackend(BackendTarget.Web)
         }
-        return mountStyleSheetLink(href, rootElement)
+        return mountStyleSheetLink(href, rootElement, isLibraryStyleSheet = isLibraryStyleSheet)
     }
 
     internal fun mountStyleSheetLink(
         href: String,
-        @Suppress("UNUSED_PARAMETER") rootElement: WebDomElement? = WebApplicationImpl.activeApplication?.nativeApplication
+        @Suppress("UNUSED_PARAMETER") rootElement: WebDomElement? = WebApplicationImpl.activeApplication?.nativeApplication,
+        isLibraryStyleSheet: Boolean = false
     ): WebDomElement? {
         if (href.isEmpty()) return null
         val linkId = linkIdForHref(href)
+        val tier = linkOrderTier(href, isLibraryStyleSheet)
         val linkEl = activeLinksByHref.getOrPut(href) {
             WebDomElement("link").apply {
                 id = linkId
@@ -534,7 +669,28 @@ object WebStyleSheetManager {
         linkEl.id = linkId
         linkEl.setAttribute("rel", "stylesheet")
         linkEl.setAttribute("href", href)
-        WebBrowserDomBridge.addStyleSheetLink(linkId, href)
+        activeLinkTiersByHref[href] = tier
+        if (tier <= 2) {
+            val reordered = linkedMapOf<String, WebDomElement>()
+            for ((existingHref, existingEl) in activeLinksByHref) {
+                val existingTier = activeLinkTiersByHref[existingHref] ?: linkOrderTier(existingHref)
+                if (existingTier <= tier) {
+                    reordered[existingHref] = existingEl
+                }
+            }
+            for ((existingHref, existingEl) in activeLinksByHref) {
+                if (existingHref !in reordered) {
+                    reordered[existingHref] = existingEl
+                }
+            }
+            activeLinksByHref.clear()
+            activeLinksByHref.putAll(reordered)
+        }
+        if (isLibraryStyleSheet) {
+            WebBrowserDomBridge.addStyleSheetLinkBeforeThemeAndApp(linkId, href)
+        } else {
+            WebBrowserDomBridge.addStyleSheetLink(linkId, href)
+        }
         return linkEl
     }
 
@@ -591,6 +747,7 @@ object WebStyleSheetManager {
         if (candidates.isEmpty()) return false
 
         for (href in candidates) {
+            activeLinkTiersByHref.remove(href)
             val removed = activeLinksByHref.remove(href)
             parsedStyleSheetsByHref.remove(href)
             val linkId = linkIdForHref(href)
@@ -656,7 +813,10 @@ object WebStyleSheetManager {
             }
         }
         for (path in app.getStyleSheetPaths()) {
-            val href = canonicalBuiltInHref(path) ?: resolvePreloadedCssDataUrlByPath(path) ?: normalizeCssHref(path)
+            val href = resolvePreloadedExternalCssUrlByPath(path)
+                ?: canonicalBuiltInHref(path)
+                ?: resolvePreloadedCssDataUrlByPath(path)
+                ?: normalizeCssHref(path)
             if (href.isNotEmpty()) {
                 desiredHrefs.add(href)
             }
@@ -686,11 +846,13 @@ object WebStyleSheetManager {
     fun mountRegisteredModuleAndThemeStyleSheets(
         rootElement: WebDomElement? = WebApplicationImpl.activeApplication?.nativeApplication
     ) {
+        val librarySheets = mutableListOf<PrecompiledStyleSheet>()
+        val appOrOtherSheets = mutableListOf<PrecompiledStyleSheet>()
         for (sheet in StyleSheetRegistry.all()) {
             val isBuiltIn = isBuiltInStyleSheetFileName(sheet.cssResourcePath) ||
                 isBuiltInStyleSheetFileName(sheet.name) ||
                 isBuiltInStyleSheetFileName("${sheet.name}.css")
-            if (isBuiltIn) continue
+            if (isBuiltIn || isThemeStyleSheetSpec(sheet)) continue
             val hasContent = sheet.rawCss.isNotBlank() ||
                 sheet.styleSheet.sourceCssText.isNotBlank() ||
                 sheet.styleSheet.rules.isNotEmpty() ||
@@ -698,12 +860,21 @@ object WebStyleSheetManager {
                 sheet.keyframes.isNotEmpty() ||
                 resolvePreloadedCssDataUrlByPath(sheet.cssResourcePath) != null ||
                 resolvePreloadedCssDataUrlByPath(sheet.sourcePath) != null
-            if (hasContent) {
-                addStyleSheet(sheet, rootElement)
+            if (!hasContent) continue
+            if (isLibraryStyleSheetSpec(sheet)) {
+                librarySheets.add(sheet)
+            } else {
+                appOrOtherSheets.add(sheet)
             }
         }
 
-        if (resolvePreloadedCssDataUrlByPath("gui/genericui-theme.css") != null ||
+        for (sheet in librarySheets) {
+            addStyleSheetInternal(sheet, rootElement, isLibraryStyleSheet = true)
+        }
+
+        if (resolvePreloadedExternalCssUrlByPath("gui/genericui-theme.css") != null ||
+            resolvePreloadedExternalCssUrlByPath("genericui-theme.css") != null ||
+            resolvePreloadedCssDataUrlByPath("gui/genericui-theme.css") != null ||
             resolvePreloadedCssDataUrlByPath("genericui-theme.css") != null
         ) {
             addStyleSheet("gui/genericui-theme.css", rootElement)
@@ -714,8 +885,12 @@ object WebStyleSheetManager {
             if (cssText.isNotBlank()) {
                 val href = DataUrlCodec.encodeUtf8Text(cssText, "text/css")
                 parsedStyleSheetsByHref[href] = themeCssSheet.filterForBackend(BackendTarget.Web)
-                mountStyleSheetLink(href, rootElement)
+                mountStyleSheetLink(href, rootElement, isLibraryStyleSheet = false)
             }
+        }
+
+        for (sheet in appOrOtherSheets) {
+            addStyleSheetInternal(sheet, rootElement, isLibraryStyleSheet = false)
         }
     }
 
@@ -816,6 +991,7 @@ object WebStyleSheetManager {
             removeStyleSheet(href, rootElement)
         }
         activeLinksByHref.clear()
+        activeLinkTiersByHref.clear()
         activeHrefsByResourceId.clear()
         parsedStyleSheetsByResourceId.clear()
         parsedStyleSheetsByHref.clear()

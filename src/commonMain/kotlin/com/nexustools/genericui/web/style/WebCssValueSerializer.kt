@@ -1,5 +1,7 @@
 package com.nexustools.genericui.web.style
 
+import com.nexustools.genericui.web.WebBrowserDomBridge
+
 import com.nexustools.genericui.enums.bootstrap.AlignItems
 import com.nexustools.genericui.enums.bootstrap.AlignSelf
 import com.nexustools.genericui.enums.bootstrap.FlexDirection
@@ -438,7 +440,17 @@ object WebCssValueSerializer {
         bg.gradient?.let { return serializeGradient(it) }
         val url = bg.urlOrPath?.trim()
         if (!url.isNullOrEmpty()) {
-            return if (url.startsWith("url(", ignoreCase = true)) url else "url(\"$url\")"
+            val resolved = if (url.startsWith("res://", ignoreCase = true)) {
+                com.nexustools.genericui.res.Resources.activeTable.findResourceId(url)
+                    ?.let { WebResourceResolverImpl.resolveResourceUrl(it).trim() }
+                    ?: WebBrowserDomBridge.getPreloadedImageUrl(url)
+                    ?: WebBrowserDomBridge.getPreloadedResourceUrl(url)
+                    ?: WebBrowserDomBridge.getPreloadedResourceDataUrl(url)
+                    ?: url
+            } else {
+                url
+            }
+            return if (resolved.startsWith("url(", ignoreCase = true)) resolved else "url(\"$resolved\")"
         }
         bg.resourceId?.let { resId ->
             val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
@@ -512,7 +524,19 @@ object WebCssValueSerializer {
         is CssCursor -> cursor.cssValue
         is CssCustomCursor -> {
             val url = when {
-                !cursor.urlOrPath.isNullOrBlank() -> cursor.urlOrPath!!.trim()
+                !cursor.urlOrPath.isNullOrBlank() -> {
+                    val rawUrl = cursor.urlOrPath!!.trim()
+                    if (rawUrl.startsWith("res://", ignoreCase = true)) {
+                        com.nexustools.genericui.res.Resources.activeTable.findResourceId(rawUrl)
+                            ?.let { WebResourceResolverImpl.resolveResourceUrl(it).trim() }
+                            ?: WebBrowserDomBridge.getPreloadedImageUrl(rawUrl)
+                            ?: WebBrowserDomBridge.getPreloadedResourceUrl(rawUrl)
+                            ?: WebBrowserDomBridge.getPreloadedResourceDataUrl(rawUrl)
+                            ?: rawUrl
+                    } else {
+                        rawUrl
+                    }
+                }
                 cursor.resourceId != null -> WebResourceResolverImpl.resolveResourceUrl(cursor.resourceId!!).trim()
                 !cursor.svgMarkup.isNullOrBlank() -> DataUrlCodec.encodeUtf8Text(cursor.svgMarkup!!, "image/svg+xml")
                 cursor.imageBuffer != null -> cursor.imageBuffer!!.toDataUrl("image/png").orEmpty()

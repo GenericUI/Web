@@ -307,51 +307,51 @@ val webHtmlTemplateEngineSuite: JestSuiteNode = jestSuite("WebHtmlTemplateEngine
         expect(loader.contains("state.totalBytes = state.resourceBytes + appBundleBytes;")).toBe(true)
 
         // 1. Default Application automatically finishes the splash screen once mainWindow is shown
-        WebBrowserDomBridge.resetHeadlessWebSplashState()
+        WebBrowserDomBridge.resetHeadlessSplashScreenState()
         val webFactory = WebNativeFactory()
-        expect(webFactory.isWebSplashSupported).toBe(true)
+        expect(webFactory.isSplashScreenSupported).toBe(true)
         val defaultApp = Application(com.nexustools.genericui.component.layout.Container(), "DefaultWebApp")
         defaultApp.run(webFactory)
-        expect(defaultApp.isWebSplashSupported).toBe(true)
-        expect(WebBrowserDomBridge.isWebSplashFinished).toBe(true)
-        expect(WebBrowserDomBridge.lastWebSplashStatus).toEqual(WebSplashConfig.STATUS_READY)
-        expect(WebBrowserDomBridge.lastWebSplashProgress).toEqual(100)
+        expect(defaultApp.isSplashScreenSupported).toBe(true)
+        expect(WebBrowserDomBridge.isSplashScreenFinished).toBe(true)
+        expect(WebBrowserDomBridge.lastSplashScreenStatus).toEqual(WebSplashConfig.STATUS_READY)
+        expect(WebBrowserDomBridge.lastSplashScreenProgress).toEqual(100)
 
-        // 2. Application overriding finishWebSplash() keeps the splash screen visible with custom status/progress until super.finishWebSplash() is invoked
-        WebBrowserDomBridge.resetHeadlessWebSplashState()
+        // 2. Application overriding finishSplashScreen() keeps the splash screen visible with custom status/progress until super.finishSplashScreen() is invoked
+        WebBrowserDomBridge.resetHeadlessSplashScreenState()
         var completeDeferredSplash: (() -> Unit)? = null
         val deferredApp = object : Application(com.nexustools.genericui.component.layout.Container(), "DeferredWebApp") {
-            override fun finishWebSplash() {
-                setWebSplashStatus("Initializing")
-                setWebSplashProgress(99, com.nexustools.genericui.enums.bootstrap.BootstrapType.INFO)
+            override fun finishSplashScreen() {
+                setSplashScreenStatus("Initializing")
+                setSplashScreenProgress(99, com.nexustools.genericui.enums.bootstrap.BootstrapType.INFO)
                 completeDeferredSplash = {
-                    super.finishWebSplash()
+                    super.finishSplashScreen()
                 }
             }
         }
         deferredApp.run(WebNativeFactory())
-        expect(WebBrowserDomBridge.isWebSplashFinished).toBe(false)
-        expect(WebBrowserDomBridge.lastWebSplashStatus).toEqual("Initializing")
-        expect(WebBrowserDomBridge.lastWebSplashStatusType).toEqual(com.nexustools.genericui.enums.bootstrap.BootstrapType.NONE)
-        expect(WebBrowserDomBridge.lastWebSplashProgress).toEqual(99)
-        expect(WebBrowserDomBridge.lastWebSplashProgressType).toEqual(com.nexustools.genericui.enums.bootstrap.BootstrapType.INFO)
+        expect(WebBrowserDomBridge.isSplashScreenFinished).toBe(false)
+        expect(WebBrowserDomBridge.lastSplashScreenStatus).toEqual("Initializing")
+        expect(WebBrowserDomBridge.lastSplashScreenStatusType).toEqual(com.nexustools.genericui.enums.bootstrap.BootstrapType.NONE)
+        expect(WebBrowserDomBridge.lastSplashScreenProgress).toEqual(99)
+        expect(WebBrowserDomBridge.lastSplashScreenProgressType).toEqual(com.nexustools.genericui.enums.bootstrap.BootstrapType.INFO)
 
-        // 3. Verify BootstrapType.DANGER status and setWebSplashError state before finishing
-        deferredApp.setWebSplashStatus("Connection Failed", com.nexustools.genericui.enums.bootstrap.BootstrapType.DANGER)
-        expect(WebBrowserDomBridge.lastWebSplashStatus).toEqual("Connection Failed")
-        expect(WebBrowserDomBridge.lastWebSplashStatusType).toEqual(com.nexustools.genericui.enums.bootstrap.BootstrapType.DANGER)
+        // 3. Verify BootstrapType.DANGER status and setSplashScreenError state before finishing
+        deferredApp.setSplashScreenStatus("Connection Failed", com.nexustools.genericui.enums.bootstrap.BootstrapType.DANGER)
+        expect(WebBrowserDomBridge.lastSplashScreenStatus).toEqual("Connection Failed")
+        expect(WebBrowserDomBridge.lastSplashScreenStatusType).toEqual(com.nexustools.genericui.enums.bootstrap.BootstrapType.DANGER)
 
-        deferredApp.setWebSplashError("Server unreachable", "at App.connect(App.kt:42)", "Connection Error")
-        expect(WebBrowserDomBridge.lastWebSplashErrorMessage).toEqual("Server unreachable")
-        expect(WebBrowserDomBridge.lastWebSplashErrorStack).toEqual("at App.connect(App.kt:42)")
-        expect(WebBrowserDomBridge.lastWebSplashErrorTitle).toEqual("Connection Error")
+        deferredApp.setSplashScreenError("Server unreachable", "at App.connect(App.kt:42)", "Connection Error")
+        expect(WebBrowserDomBridge.lastSplashScreenErrorMessage).toEqual("Server unreachable")
+        expect(WebBrowserDomBridge.lastSplashScreenErrorStack).toEqual("at App.connect(App.kt:42)")
+        expect(WebBrowserDomBridge.lastSplashScreenErrorTitle).toEqual("Connection Error")
 
         val finishCallback = completeDeferredSplash
         expect(finishCallback).toBeNotNull(); if (finishCallback == null) throw AssertionError("Expected finishCallback to be non-null")
         finishCallback.invoke()
-        expect(WebBrowserDomBridge.isWebSplashFinished).toBe(true)
-        expect(WebBrowserDomBridge.lastWebSplashStatus).toEqual(WebSplashConfig.STATUS_READY)
-        expect(WebBrowserDomBridge.lastWebSplashProgress).toEqual(100)
+        expect(WebBrowserDomBridge.isSplashScreenFinished).toBe(true)
+        expect(WebBrowserDomBridge.lastSplashScreenStatus).toEqual(WebSplashConfig.STATUS_READY)
+        expect(WebBrowserDomBridge.lastSplashScreenProgress).toEqual(100)
 
     }
 }

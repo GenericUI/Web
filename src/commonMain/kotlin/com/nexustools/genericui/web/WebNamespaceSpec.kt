@@ -118,6 +118,9 @@ object WebNamespaceSpec {
         "genericui:compoundunitinput",
         "genericui:filedropzone",
         "genericui:styled-slider",
+        "genericui:seekbar",
+        "genericui:expanding-volume-slider",
+        "genericui:volume-icon-stack",
         // Rich Typography & Content
         "genericui:markdownview",
         "genericui:avatar",
@@ -138,6 +141,10 @@ object WebNamespaceSpec {
         "genericui:popover",
         "genericui:tooltip",
         "genericui:backdrop",
+        "genericui:overlay-host",
+        "genericui:overlay-host-root",
+        "genericui:overlay-persistent-root",
+        "genericui:desktop-video-overlay",
         // Dialog Windows
         "genericui:dialogwindow"
     )
@@ -194,9 +201,9 @@ object WebNamespaceSpec {
      * apply the proper block, flex, inline-flex, inline-block, or grid display behavior to
      * custom `genericui:<componentname>` elements before component classes/styles override them.
      */
-    const val DEFAULT_NAMESPACE_CSS: String = """genericui\:app, genericui\:component, genericui\:composite, genericui\:fragment, genericui\:fragment-container, genericui\:container, genericui\:styled-container, genericui\:styled-component, genericui\:styled-slider, genericui\:box, genericui\:col, genericui\:scrollview, genericui\:stepscrollview, genericui\:aspectratiocontainer, genericui\:layered-container, genericui\:lazylist, genericui\:lazycolumn, genericui\:lazygrid, genericui\:lazygridtree, genericui\:treeview, genericui\:collapsiblepanel, genericui\:accordion, genericui\:accordionitem, genericui\:jumbotron, genericui\:well, genericui\:listgroupitem, genericui\:tabcontainer, genericui\:formgroup, genericui\:radiogroup, genericui\:markdownview, genericui\:alert, genericui\:toast, genericui\:skeletonplaceholder, genericui\:modal, genericui\:popover, genericui\:backdrop, genericui\:dialogwindow, genericui\:dockpanel, genericui\:panelwindow, genericui\:categorizedtreeview, genericui\:menuitem, genericui\:checkmenuitem, genericui\:radiomenuitem, genericui\:menuseparator, genericui\:contextmenu, genericui\:mdidesktop { display: block; box-sizing: border-box; }
-genericui\:window, genericui\:menubar, genericui\:splitpane, genericui\:titlebar, genericui\:statusbar, genericui\:mdicontainer, genericui\:mdiwindow, genericui\:dockworkspace, genericui\:dockarea, genericui\:dockgroup, genericui\:row, genericui\:flexbox, genericui\:hstack, genericui\:vstack, genericui\:lazyrow, genericui\:card, genericui\:listgroup, genericui\:navbar, genericui\:nav, genericui\:sidenav, genericui\:bottomnavigationbar, genericui\:breadcrumb, genericui\:pagination, genericui\:stepper, genericui\:toolbar, genericui\:inputgroup, genericui\:compoundunitinput, genericui\:filedropzone, genericui\:masterdetailstepselect, genericui\:horizontalcarouselselector, genericui\:banner, genericui\:toastcontainer, genericui\:progressbar, genericui\:drawer, genericui\:bottomsheet { display: flex; box-sizing: border-box; }
-genericui\:toolpaletteitem, genericui\:colorswatchbox, genericui\:breadcrumbitem, genericui\:buttongroup, genericui\:avatar { display: inline-flex; box-sizing: border-box; }
+    const val DEFAULT_NAMESPACE_CSS: String = """genericui\:app, genericui\:component, genericui\:composite, genericui\:fragment, genericui\:fragment-container, genericui\:container, genericui\:styled-container, genericui\:styled-component, genericui\:styled-slider, genericui\:box, genericui\:col, genericui\:scrollview, genericui\:stepscrollview, genericui\:aspectratiocontainer, genericui\:layered-container, genericui\:lazylist, genericui\:lazycolumn, genericui\:lazygrid, genericui\:lazygridtree, genericui\:treeview, genericui\:collapsiblepanel, genericui\:accordion, genericui\:accordionitem, genericui\:jumbotron, genericui\:well, genericui\:listgroupitem, genericui\:tabcontainer, genericui\:formgroup, genericui\:radiogroup, genericui\:markdownview, genericui\:alert, genericui\:toast, genericui\:skeletonplaceholder, genericui\:modal, genericui\:popover, genericui\:backdrop, genericui\:dialogwindow, genericui\:dockpanel, genericui\:panelwindow, genericui\:categorizedtreeview, genericui\:menuitem, genericui\:checkmenuitem, genericui\:radiomenuitem, genericui\:menuseparator, genericui\:contextmenu, genericui\:mdidesktop, genericui\:overlay-host, genericui\:overlay-host-root, genericui\:overlay-persistent-root, genericui\:desktop-video-overlay { display: block; box-sizing: border-box; }
+genericui\:window, genericui\:menubar, genericui\:splitpane, genericui\:titlebar, genericui\:statusbar, genericui\:mdicontainer, genericui\:mdiwindow, genericui\:dockworkspace, genericui\:dockarea, genericui\:dockgroup, genericui\:row, genericui\:flexbox, genericui\:hstack, genericui\:vstack, genericui\:lazyrow, genericui\:card, genericui\:listgroup, genericui\:navbar, genericui\:nav, genericui\:sidenav, genericui\:bottomnavigationbar, genericui\:breadcrumb, genericui\:pagination, genericui\:stepper, genericui\:toolbar, genericui\:inputgroup, genericui\:compoundunitinput, genericui\:filedropzone, genericui\:masterdetailstepselect, genericui\:horizontalcarouselselector, genericui\:banner, genericui\:toastcontainer, genericui\:progressbar, genericui\:drawer, genericui\:bottomsheet, genericui\:seekbar { display: flex; box-sizing: border-box; }
+genericui\:toolpaletteitem, genericui\:colorswatchbox, genericui\:breadcrumbitem, genericui\:buttongroup, genericui\:avatar, genericui\:expanding-volume-slider, genericui\:volume-icon-stack { display: inline-flex; box-sizing: border-box; }
 genericui\:menu, genericui\:spacer, genericui\:tab, genericui\:closeabletab, genericui\:pinnedtab, genericui\:badgetab, genericui\:editabletab, genericui\:dropdown, genericui\:spinner, genericui\:tooltip { display: inline-block; box-sizing: border-box; }
 genericui\:toolpalette { display: grid; box-sizing: border-box; }"""
 
@@ -237,10 +244,18 @@ genericui\:window {
 
 .genericui-window-content-slot {
     position: relative;
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     width: 100%;
-    height: 100%;
+    min-height: 0;
     overflow: hidden;
+    box-sizing: border-box;
+}
+
+.genericui-window-menubar-slot,
+.genericui-window-navbar-slot,
+.genericui-window-bottomnav-slot {
+    flex: 0 0 auto;
+    width: 100%;
     box-sizing: border-box;
 }
 
@@ -300,15 +315,32 @@ genericui\:drawer,
 genericui\:bottomsheet,
 genericui\:alert,
 genericui\:toast,
-genericui\:toastcontainer {
+genericui\:toastcontainer,
+genericui\:dialogwindow > .modal-dialog > .modal-content,
+genericui\:modal > .modal-dialog > .modal-content {
     overflow: hidden;
+    box-sizing: border-box;
 }
 
+/* Popup & Menu Chrome must remain overflow: visible so submenus & arrows are not clipped */
 genericui\:popover,
+.popover,
 genericui\:contextmenu,
+genericui\:contextmenu.dropdown-menu,
 genericui\:menu,
 genericui\:dropdown,
+.dropdown-menu,
 genericui\:tooltip {
+    overflow: visible;
+}
+
+/* Overlay & Slider Overhang Chrome must remain overflow: visible so seek bubbles, knobs, and popovers never clip */
+.player-overlay-bottom,
+.seek-bar,
+genericui\:seekbar,
+.expanding-volume-slider,
+genericui\:expanding-volume-slider,
+.seek-hover-bubble {
     overflow: visible;
 }
 
@@ -338,8 +370,8 @@ genericui\:menubar {
     margin: 0;
     z-index: 1050;
     overflow: visible;
-    background-color: var(--bs-tertiary-bg, #212529);
-    border-bottom: 1px solid var(--bs-border-color, rgba(255, 255, 255, 0.15));
+    background-color: var(--bs-tertiary-bg, var(--bs-body-bg));
+    border-bottom: 1px solid var(--bs-border-color, var(--bs-border-color-translucent));
     user-select: none;
     box-sizing: border-box;
 }
@@ -368,10 +400,10 @@ genericui\:menu > .genericui-menu-toggle {
     text-decoration: none;
 }
 
-genericui\:menu > .genericui-menu-toggle:hover,
+genericui\:menu:not(.disabled):not([aria-disabled="true"]) > .genericui-menu-toggle:not(.disabled):not([aria-disabled="true"]):hover,
 genericui\:menu.show > .genericui-menu-toggle,
 genericui\:menu > .genericui-menu-toggle.show {
-    background-color: var(--bs-secondary-bg, rgba(255, 255, 255, 0.1));
+    background-color: var(--bs-secondary-bg);
 }
 
 genericui\:menu > .dropdown-menu {
@@ -439,7 +471,7 @@ genericui\:menuseparator {
     height: 0;
     margin: 0.35rem 0;
     overflow: hidden;
-    border-top: 1px solid var(--bs-border-color, rgba(255, 255, 255, 0.15));
+    border-top: 1px solid var(--bs-border-color, var(--bs-border-color-translucent));
     opacity: 1;
 }
 
@@ -492,7 +524,11 @@ genericui\:panelwindow,
 genericui\:categorizedtreeview,
 genericui\:menuseparator,
 genericui\:contextmenu,
-genericui\:mdidesktop {
+genericui\:mdidesktop,
+genericui\:overlay-host,
+genericui\:overlay-host-root,
+genericui\:overlay-persistent-root,
+genericui\:desktop-video-overlay {
     display: block;
     box-sizing: border-box;
 }
@@ -530,7 +566,8 @@ genericui\:banner,
 genericui\:toastcontainer,
 genericui\:progressbar,
 genericui\:drawer,
-genericui\:bottomsheet {
+genericui\:bottomsheet,
+genericui\:seekbar {
     display: flex;
     box-sizing: border-box;
 }
@@ -540,9 +577,37 @@ genericui\:toolpaletteitem,
 genericui\:colorswatchbox,
 genericui\:breadcrumbitem,
 genericui\:buttongroup,
-genericui\:avatar {
+genericui\:avatar,
+genericui\:expanding-volume-slider,
+genericui\:volume-icon-stack {
     display: inline-flex;
     box-sizing: border-box;
+}
+
+/* Media Overlay & Control Custom Element Defaults */
+genericui\:expanding-volume-slider {
+    align-items: center;
+    position: relative;
+    overflow: visible;
+}
+
+genericui\:volume-icon-stack {
+    align-items: center;
+    justify-content: center;
+    position: relative;
+}
+
+genericui\:seekbar {
+    align-items: center;
+    position: relative;
+    overflow: visible;
+}
+
+genericui\:overlay-host,
+genericui\:overlay-host-root,
+genericui\:overlay-persistent-root,
+genericui\:desktop-video-overlay {
+    position: relative;
 }
 
 /* Inline-Block GenericUI Custom Elements */
@@ -570,11 +635,15 @@ genericui\:lazycolumn,
 genericui\:lazygrid,
 genericui\:lazygridtree,
 genericui\:treeview {
+    display: block;
+    flex: 1 1 0%;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
-    min-height: 0;
-    max-height: 100%;
-    width: 100%;
     box-sizing: border-box;
 }
 
@@ -589,10 +658,27 @@ genericui\:treeview {
 
 /* LayeredContainer */
 .gui-layered-container,
-genericui\:layered-container {
+genericui\:layered-container,
+genericui\:web-pip-root,
+.pip-web-floating-root {
     display: block;
     position: relative;
     overflow: hidden;
+    box-sizing: border-box;
+}
+
+.pip-content-slot,
+genericui\:pip-content {
+    display: block;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+}
+
+.pip-content-slot > * {
+    display: block;
+    width: 100%;
+    height: 100%;
     box-sizing: border-box;
 }
 
@@ -619,6 +705,19 @@ genericui\:layered-container {
 }
 
 .gui-layer-item.gui-layer-float > * {
+    pointer-events: auto;
+}
+
+.gui-layer-pass-through {
+    pointer-events: none;
+}
+
+.gui-layer-pass-through a,
+.gui-layer-pass-through button,
+.gui-layer-pass-through input,
+.gui-layer-pass-through select,
+.gui-layer-pass-through textarea,
+.gui-layer-pass-through [role="button"] {
     pointer-events: auto;
 }
 
@@ -688,14 +787,75 @@ genericui\:layered-container {
     cursor: text;
 }
 
-/* Modal & Dialog Backdrop Blur */
+/* Bootstrap Modal & Dialog Semi-Transparent Black Backdrop with Blur Filter */
 .modal-backdrop,
-genericui\:backdrop,
+genericui\:backdrop {
+    background-color: rgba(0, 0, 0, 0.55);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+
+.modal,
+genericui\:modal,
 genericui\:dialogwindow.modal,
 genericui\:modal.modal,
 .genericui-window.modal {
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background-color: transparent;
+}
+
+.modal-content {
+    background-color: var(--bs-modal-bg, var(--bs-body-bg));
+    color: var(--bs-modal-color, var(--bs-body-color));
+    border-color: var(--bs-modal-border-color, var(--bs-border-color));
+}
+
+/* Fit-to-content DialogWindow default sizing */
+genericui\:dialogwindow > .modal-dialog {
+    width: fit-content;
+    max-width: calc(100vw - 2rem);
+}
+
+genericui\:dialogwindow > .modal-dialog > .modal-content {
+    width: fit-content;
+    min-width: 100%;
+    max-width: calc(100vw - 2rem);
+    height: auto;
+    max-height: calc(100dvh - 2rem);
+    overflow: hidden;
+}
+
+/* ProgressBar Busy Mode Bouncing Bootstrap Animation */
+genericui\:progressbar.progress.genericui-progress-busy,
+.progress.genericui-progress-busy {
+    position: relative;
+    overflow: hidden;
+}
+
+genericui\:progressbar.progress.genericui-progress-busy > .progress-bar.genericui-progress-bar-busy,
+.progress.genericui-progress-busy > .progress-bar.genericui-progress-bar-busy {
+    width: 30% !important;
+    border-radius: inherit;
+    transform-origin: 0% 50%;
+    will-change: transform;
+    animation: genericui-progress-busy-bounce 1.35s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite alternate !important;
+}
+
+@keyframes genericui-progress-busy-bounce {
+    0% {
+        transform: translateX(0%) scaleX(0.86);
+    }
+    8% {
+        transform: translateX(0%) scaleX(1);
+    }
+    50% {
+        transform: translateX(113.3333%) scaleX(1.06);
+    }
+    92% {
+        transform: translateX(233.3333%) scaleX(1);
+    }
+    100% {
+        transform: translateX(247.3333%) scaleX(0.86);
+    }
 }
 
 .styled-textfield,
@@ -708,7 +868,7 @@ genericui\:modal.modal,
     border-style: solid;
     border-width: 1px;
     border-color: var(--bs-border-color, #dee2e6);
-    border-radius: 0.375rem;
+    border-radius: var(--bs-border-radius, 0.375rem);
     background-color: var(--bs-body-bg, #ffffff);
     color: var(--bs-body-color, inherit);
     background-clip: padding-box;
@@ -722,7 +882,489 @@ genericui\:modal.modal,
 .styled-textarea[data-has-placeholder-color="true"]::placeholder {
     color: var(--gui-placeholder-color);
     opacity: 1;
-}"""
+}
+
+/* StyledButton Base Reset, Sizing & Semantic Variants */
+.styled-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    background: transparent;
+    background-color: var(--bs-btn-bg, transparent);
+    border: 1px solid var(--bs-btn-border-color, transparent);
+    border-radius: var(--bs-border-radius, 0.375rem);
+    padding: 0.375rem 0.75rem;
+    font-family: inherit;
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.5;
+    cursor: pointer;
+    color: var(--bs-btn-color, inherit);
+    text-decoration: none;
+    user-select: none;
+    -webkit-user-select: none;
+    box-sizing: border-box;
+    transition: color 0.15s ease-in-out, background-color 0.15s ease-in-out, border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+
+:where(.styled-btn-primary, .styled-btn-secondary, .styled-btn-success, .styled-btn-danger, .styled-btn-warning, .styled-btn-info, .styled-btn-light, .styled-btn-dark, .styled-btn-link, .styled-btn-outline-primary, .styled-btn-outline-secondary, .styled-btn-outline-success, .styled-btn-outline-danger, .styled-btn-outline-warning, .styled-btn-outline-info, .styled-btn-outline-light, .styled-btn-outline-dark):hover:where(:not(:disabled):not(.disabled):not([aria-disabled="true"])) {
+    color: var(--bs-btn-hover-color, var(--bs-btn-color, inherit));
+    background-color: var(--bs-btn-hover-bg, var(--bs-btn-bg, transparent));
+    border-color: var(--bs-btn-hover-border-color, var(--bs-btn-border-color, transparent));
+}
+
+:where(.styled-btn-primary, .styled-btn-secondary, .styled-btn-success, .styled-btn-danger, .styled-btn-warning, .styled-btn-info, .styled-btn-light, .styled-btn-dark, .styled-btn-link, .styled-btn-outline-primary, .styled-btn-outline-secondary, .styled-btn-outline-success, .styled-btn-outline-danger, .styled-btn-outline-warning, .styled-btn-outline-info, .styled-btn-outline-light, .styled-btn-outline-dark):active:where(:not(:disabled):not(.disabled):not([aria-disabled="true"])),
+:where(.styled-btn-primary, .styled-btn-secondary, .styled-btn-success, .styled-btn-danger, .styled-btn-warning, .styled-btn-info, .styled-btn-light, .styled-btn-dark, .styled-btn-link, .styled-btn-outline-primary, .styled-btn-outline-secondary, .styled-btn-outline-success, .styled-btn-outline-danger, .styled-btn-outline-warning, .styled-btn-outline-info, .styled-btn-outline-light, .styled-btn-outline-dark).active {
+    color: var(--bs-btn-active-color, var(--bs-btn-hover-color, var(--bs-btn-color, inherit)));
+    background-color: var(--bs-btn-active-bg, var(--bs-btn-hover-bg, var(--bs-btn-bg, transparent)));
+    border-color: var(--bs-btn-active-border-color, var(--bs-btn-hover-border-color, var(--bs-btn-border-color, transparent)));
+}
+
+:where(.styled-btn):focus-visible {
+    outline: 0;
+    box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color, rgba(13, 110, 253, 0.25));
+}
+
+.styled-btn:disabled,
+.styled-btn.disabled,
+.styled-btn[aria-disabled="true"] {
+    pointer-events: none;
+    cursor: not-allowed;
+    opacity: 0.65;
+}
+
+:where(.styled-btn-primary, .styled-btn-secondary, .styled-btn-success, .styled-btn-danger, .styled-btn-warning, .styled-btn-info, .styled-btn-light, .styled-btn-dark, .styled-btn-link, .styled-btn-outline-primary, .styled-btn-outline-secondary, .styled-btn-outline-success, .styled-btn-outline-danger, .styled-btn-outline-warning, .styled-btn-outline-info, .styled-btn-outline-light, .styled-btn-outline-dark):where(:disabled, .disabled, [aria-disabled="true"]) {
+    color: var(--bs-btn-disabled-color, var(--bs-btn-color, inherit));
+    background-color: var(--bs-btn-disabled-bg, var(--bs-btn-bg, transparent));
+    border-color: var(--bs-btn-disabled-border-color, var(--bs-btn-border-color, transparent));
+}
+
+.styled-btn-sm {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.875rem;
+    border-radius: var(--bs-border-radius-sm, 0.25rem);
+}
+
+.styled-btn-lg {
+    padding: 0.5rem 1rem;
+    font-size: 1.25rem;
+    border-radius: var(--bs-border-radius-lg, 0.5rem);
+}
+
+.styled-btn-primary {
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--bs-primary, #0d6efd);
+    --bs-btn-border-color: var(--bs-primary, #0d6efd);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-primary, #0d6efd);
+    --bs-btn-hover-border-color: var(--bs-primary, #0d6efd);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-primary, #0d6efd);
+    --bs-btn-active-border-color: var(--bs-primary, #0d6efd);
+    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-bg: var(--bs-primary, #0d6efd);
+    --bs-btn-disabled-border-color: var(--bs-primary, #0d6efd);
+}
+
+.styled-btn-secondary {
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--bs-secondary, #6c757d);
+    --bs-btn-border-color: var(--bs-secondary, #6c757d);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-secondary, #6c757d);
+    --bs-btn-hover-border-color: var(--bs-secondary, #6c757d);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-secondary, #6c757d);
+    --bs-btn-active-border-color: var(--bs-secondary, #6c757d);
+    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-bg: var(--bs-secondary, #6c757d);
+    --bs-btn-disabled-border-color: var(--bs-secondary, #6c757d);
+}
+
+.styled-btn-success {
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--bs-success, #198754);
+    --bs-btn-border-color: var(--bs-success, #198754);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-success, #198754);
+    --bs-btn-hover-border-color: var(--bs-success, #198754);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-success, #198754);
+    --bs-btn-active-border-color: var(--bs-success, #198754);
+    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-bg: var(--bs-success, #198754);
+    --bs-btn-disabled-border-color: var(--bs-success, #198754);
+}
+
+.styled-btn-danger {
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--bs-danger, #dc3545);
+    --bs-btn-border-color: var(--bs-danger, #dc3545);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-danger, #dc3545);
+    --bs-btn-hover-border-color: var(--bs-danger, #dc3545);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-danger, #dc3545);
+    --bs-btn-active-border-color: var(--bs-danger, #dc3545);
+    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-bg: var(--bs-danger, #dc3545);
+    --bs-btn-disabled-border-color: var(--bs-danger, #dc3545);
+}
+
+.styled-btn-warning {
+    --bs-btn-color: #000;
+    --bs-btn-bg: var(--bs-warning, #ffc107);
+    --bs-btn-border-color: var(--bs-warning, #ffc107);
+    --bs-btn-hover-color: #000;
+    --bs-btn-hover-bg: var(--bs-warning, #ffc107);
+    --bs-btn-hover-border-color: var(--bs-warning, #ffc107);
+    --bs-btn-active-color: #000;
+    --bs-btn-active-bg: var(--bs-warning, #ffc107);
+    --bs-btn-active-border-color: var(--bs-warning, #ffc107);
+    --bs-btn-disabled-color: #000;
+    --bs-btn-disabled-bg: var(--bs-warning, #ffc107);
+    --bs-btn-disabled-border-color: var(--bs-warning, #ffc107);
+}
+
+.styled-btn-info {
+    --bs-btn-color: #000;
+    --bs-btn-bg: var(--bs-info, #0dcaf0);
+    --bs-btn-border-color: var(--bs-info, #0dcaf0);
+    --bs-btn-hover-color: #000;
+    --bs-btn-hover-bg: var(--bs-info, #0dcaf0);
+    --bs-btn-hover-border-color: var(--bs-info, #0dcaf0);
+    --bs-btn-active-color: #000;
+    --bs-btn-active-bg: var(--bs-info, #0dcaf0);
+    --bs-btn-active-border-color: var(--bs-info, #0dcaf0);
+    --bs-btn-disabled-color: #000;
+    --bs-btn-disabled-bg: var(--bs-info, #0dcaf0);
+    --bs-btn-disabled-border-color: var(--bs-info, #0dcaf0);
+}
+
+.styled-btn-light {
+    --bs-btn-color: #000;
+    --bs-btn-bg: var(--bs-light, #f8f9fa);
+    --bs-btn-border-color: var(--bs-light, #f8f9fa);
+    --bs-btn-hover-color: #000;
+    --bs-btn-hover-bg: var(--bs-light, #f8f9fa);
+    --bs-btn-hover-border-color: var(--bs-light, #f8f9fa);
+    --bs-btn-active-color: #000;
+    --bs-btn-active-bg: var(--bs-light, #f8f9fa);
+    --bs-btn-active-border-color: var(--bs-light, #f8f9fa);
+    --bs-btn-disabled-color: #000;
+    --bs-btn-disabled-bg: var(--bs-light, #f8f9fa);
+    --bs-btn-disabled-border-color: var(--bs-light, #f8f9fa);
+}
+
+.styled-btn-dark {
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--bs-dark, #212529);
+    --bs-btn-border-color: var(--bs-dark, #212529);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-dark, #212529);
+    --bs-btn-hover-border-color: var(--bs-dark, #212529);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-dark, #212529);
+    --bs-btn-active-border-color: var(--bs-dark, #212529);
+    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-bg: var(--bs-dark, #212529);
+    --bs-btn-disabled-border-color: var(--bs-dark, #212529);
+}
+
+.styled-btn-link {
+    --bs-btn-color: var(--bs-link-color, var(--bs-primary, #0d6efd));
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: transparent;
+    --bs-btn-hover-color: var(--bs-link-hover-color, var(--bs-primary, #0d6efd));
+    --bs-btn-hover-bg: transparent;
+    --bs-btn-hover-border-color: transparent;
+    --bs-btn-active-color: var(--bs-link-hover-color, var(--bs-primary, #0d6efd));
+    --bs-btn-active-bg: transparent;
+    --bs-btn-active-border-color: transparent;
+    --bs-btn-disabled-color: var(--bs-secondary-color, #6c757d);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: transparent;
+    text-decoration: underline;
+}
+
+.styled-btn-outline-primary {
+    --bs-btn-color: var(--bs-primary, #0d6efd);
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--bs-primary, #0d6efd);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-primary, #0d6efd);
+    --bs-btn-hover-border-color: var(--bs-primary, #0d6efd);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-primary, #0d6efd);
+    --bs-btn-active-border-color: var(--bs-primary, #0d6efd);
+    --bs-btn-disabled-color: var(--bs-primary, #0d6efd);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: var(--bs-primary, #0d6efd);
+}
+
+.styled-btn-outline-secondary {
+    --bs-btn-color: var(--bs-body-color, var(--bs-secondary, #6c757d));
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--bs-border-color, var(--bs-secondary, #6c757d));
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-secondary, #6c757d);
+    --bs-btn-hover-border-color: var(--bs-secondary, #6c757d);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-secondary, #6c757d);
+    --bs-btn-active-border-color: var(--bs-secondary, #6c757d);
+    --bs-btn-disabled-color: var(--bs-secondary-color, #6c757d);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: var(--bs-border-color, var(--bs-secondary, #6c757d));
+}
+
+.styled-btn-outline-success {
+    --bs-btn-color: var(--bs-success, #198754);
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--bs-success, #198754);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-success, #198754);
+    --bs-btn-hover-border-color: var(--bs-success, #198754);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-success, #198754);
+    --bs-btn-active-border-color: var(--bs-success, #198754);
+    --bs-btn-disabled-color: var(--bs-success, #198754);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: var(--bs-success, #198754);
+}
+
+.styled-btn-outline-danger {
+    --bs-btn-color: var(--bs-danger, #dc3545);
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--bs-danger, #dc3545);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-danger, #dc3545);
+    --bs-btn-hover-border-color: var(--bs-danger, #dc3545);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-danger, #dc3545);
+    --bs-btn-active-border-color: var(--bs-danger, #dc3545);
+    --bs-btn-disabled-color: var(--bs-danger, #dc3545);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: var(--bs-danger, #dc3545);
+}
+
+.styled-btn-outline-warning {
+    --bs-btn-color: var(--bs-warning, #ffc107);
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--bs-warning, #ffc107);
+    --bs-btn-hover-color: #000;
+    --bs-btn-hover-bg: var(--bs-warning, #ffc107);
+    --bs-btn-hover-border-color: var(--bs-warning, #ffc107);
+    --bs-btn-active-color: #000;
+    --bs-btn-active-bg: var(--bs-warning, #ffc107);
+    --bs-btn-active-border-color: var(--bs-warning, #ffc107);
+    --bs-btn-disabled-color: var(--bs-warning, #ffc107);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: var(--bs-warning, #ffc107);
+}
+
+.styled-btn-outline-info {
+    --bs-btn-color: var(--bs-info, #0dcaf0);
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--bs-info, #0dcaf0);
+    --bs-btn-hover-color: #000;
+    --bs-btn-hover-bg: var(--bs-info, #0dcaf0);
+    --bs-btn-hover-border-color: var(--bs-info, #0dcaf0);
+    --bs-btn-active-color: #000;
+    --bs-btn-active-bg: var(--bs-info, #0dcaf0);
+    --bs-btn-active-border-color: var(--bs-info, #0dcaf0);
+    --bs-btn-disabled-color: var(--bs-info, #0dcaf0);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: var(--bs-info, #0dcaf0);
+}
+
+.styled-btn-outline-light {
+    --bs-btn-color: var(--bs-light, #f8f9fa);
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--bs-light, #f8f9fa);
+    --bs-btn-hover-color: #000;
+    --bs-btn-hover-bg: var(--bs-light, #f8f9fa);
+    --bs-btn-hover-border-color: var(--bs-light, #f8f9fa);
+    --bs-btn-active-color: #000;
+    --bs-btn-active-bg: var(--bs-light, #f8f9fa);
+    --bs-btn-active-border-color: var(--bs-light, #f8f9fa);
+    --bs-btn-disabled-color: var(--bs-light, #f8f9fa);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: var(--bs-light, #f8f9fa);
+}
+
+.styled-btn-outline-dark {
+    --bs-btn-color: var(--bs-body-color, var(--bs-dark, #212529));
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: var(--bs-dark, #212529);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--bs-dark, #212529);
+    --bs-btn-hover-border-color: var(--bs-dark, #212529);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-dark, #212529);
+    --bs-btn-active-border-color: var(--bs-dark, #212529);
+    --bs-btn-disabled-color: var(--bs-secondary-color, #6c757d);
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-border-color: var(--bs-dark, #212529);
+}
+
+/* StyledSlider Structural Layout */
+genericui\:styled-slider,
+.styled-slider {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 64px;
+    height: 24px;
+    box-sizing: border-box;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.styled-slider .styled-slider-track {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: 4px;
+    border: none;
+    padding: 0;
+    border-radius: 999px;
+    transform: translate(0, -50%);
+    z-index: 1;
+    cursor: pointer;
+    background-color: var(--bs-secondary-bg, rgba(128, 128, 128, 0.35));
+    transition: height 0.15s ease, background-color 0.15s ease;
+}
+
+.styled-slider .styled-slider-progress {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    height: 4px;
+    border-radius: 999px;
+    transform: translate(0, -50%);
+    pointer-events: none;
+    z-index: 3;
+    background-color: var(--bs-secondary, #6c757d);
+    transition: height 0.15s ease, background-color 0.15s ease;
+}
+
+.styled-slider .styled-slider-knob {
+    position: absolute;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    margin: 0;
+    appearance: none;
+    -webkit-appearance: none;
+    border-radius: 999px;
+    border: 2px solid var(--bs-border-color, var(--bs-secondary-color));
+    background-color: var(--bs-body-bg);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    transform: translate(-50%, -50%);
+    z-index: 4;
+    cursor: pointer;
+    outline: none;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.styled-slider:hover .styled-slider-knob {
+    transform: translate(-50%, -50%) scale(1.15);
+}
+
+.styled-slider:active .styled-slider-knob {
+    transform: translate(-50%, -50%) scale(1.22);
+}
+
+/* Tab Link & Icon Vertical Alignment */
+.nav-tabs .nav-link,
+.nav-pills .nav-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1.25;
+}
+
+.nav-link .tab-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    line-height: 1;
+}
+
+.nav-link .tab-icon > svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.nav-link .tab-label,
+.nav-link .tab-title {
+    display: inline-flex;
+    align-items: center;
+    line-height: 1.25;
+}
+
+/* Theme-Tinted Mask Icons & Button Icon Sizing */
+.genericui-icon-mask {
+    display: inline-block;
+    width: 1.15em;
+    height: 1.15em;
+    background-color: currentColor;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+    vertical-align: middle;
+    flex-shrink: 0;
+    pointer-events: none;
+}
+
+.genericui-btn-icon-img {
+    display: inline-block;
+    width: 1.15em;
+    height: 1.15em;
+    vertical-align: middle;
+    object-fit: contain;
+    flex-shrink: 0;
+    pointer-events: none;
+}
+
+.nav-link .tab-icon .genericui-icon-mask {
+    width: 100%;
+    height: 100%;
+}
+
+.d-flex {
+    min-width: 0;
+    min-height: 0;
+}
+
+.w-100 {
+    width: 100%;
+}
+
+/* Disabled component interaction lock */
+.disabled,
+[disabled],
+[aria-disabled="true"] {
+    pointer-events: none;
+    cursor: default;
+}
+
+/* Core Hidden Visibility State */
+.hidden {
+    opacity: 0;
+    pointer-events: none;
+    cursor: none;
+}
+"""
 
     /**
      * SHA-1 hash of [DEFAULT_GENERICUI_CSS] used for `{{GENERICUI_CSS_URL}}?{{GENERICUI_CSS_HASH}}`.
@@ -1002,6 +1644,13 @@ genericui\:modal.modal,
             "styled-container", "styledcontainer", "genericui:styled-container" -> "genericui:styled-container"
             "styled-component", "styledcomponent", "genericui:styled-component" -> "genericui:styled-component"
             "styled-slider", "styledslider", "genericui:styled-slider" -> "genericui:styled-slider"
+            "seek-bar", "seekbar", "genericui:seekbar" -> "genericui:seekbar"
+            "expanding-volume-slider", "genericui:expanding-volume-slider" -> "genericui:expanding-volume-slider"
+            "volume-icon-stack", "expanding-volume-icon-stack", "genericui:volume-icon-stack" -> "genericui:volume-icon-stack"
+            "overlay-host", "gui-overlay-host", "genericui:overlay-host" -> "genericui:overlay-host"
+            "overlay-host-root", "gui-overlay-host-root", "genericui:overlay-host-root" -> "genericui:overlay-host-root"
+            "overlay-persistent-root", "gui-overlay-persistent-root", "genericui:overlay-persistent-root" -> "genericui:overlay-persistent-root"
+            "desktop-video-overlay", "genericui:desktop-video-overlay" -> "genericui:desktop-video-overlay"
             "box" -> "genericui:box"
             "row" -> "genericui:row"
             "d-flex", "d-inline-flex", "flexbox" -> "genericui:flexbox"

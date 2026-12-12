@@ -549,6 +549,9 @@ private external fun wasmFocusElement(peer: JsAny)
     "}")
 private external fun wasmBlurElement(peer: JsAny)
 
+@JsFun("(peer) => { try { if (peer && typeof peer.blur === 'function') peer.blur(); } catch (_e) {} }")
+private external fun wasmForceBlurElement(peer: JsAny)
+
 @JsFun("(peer, ro) => { peer.readOnly = ro; }")
 private external fun wasmSetReadOnly(peer: JsAny, readOnly: Boolean)
 
@@ -606,6 +609,7 @@ private external fun wasmGetScrollHeight(peer: JsAny, fallback: Int): Int
     "    const list = []; " +
     "    for (let j = 0; j < nodes.length; j++) { " +
     "      const el = nodes[j]; " +
+    "      if (typeof el.closest === 'function' && el.closest('[inert]') !== null) continue; " +
     "      const tabAttr = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : null; " +
     "      if (tabAttr !== null && tabAttr !== undefined && tabAttr !== '') { " +
     "        const parsedTab = parseInt(tabAttr, 10); " +
@@ -880,7 +884,6 @@ private external fun wasmAttachOverscrollStretch(scrollPeer: JsAny, viewportPeer
     "    try { " +
     "      const ro = new ResizeObserver(() => { sampleAndEmit(false); }); " +
     "      ro.observe(scrollEl); " +
-    "      ro.observe(viewportEl); " +
     "    } catch (_e) {} " +
     "  } " +
     "} catch (_e) {} }")
@@ -1032,28 +1035,85 @@ private external fun wasmGetViewportHeight(fallback: Int): Int
 @JsFun("(title) => { document.title = title; }")
 private external fun wasmSetDocumentTitle(title: String)
 
-@JsFun("(theme) => { const setTheme = (t) => { document.documentElement.setAttribute('data-bs-theme', t); }; if (document.documentElement) setTheme(theme); }")
+@JsFun("(theme) => { " +
+    "const root = document.documentElement; if (!root) return; " +
+    "const mode = String(theme || '').trim().toLowerCase() === 'light' ? 'light' : 'dark'; " +
+    "root.setAttribute('data-bs-theme', mode); " +
+    "if (root.style) root.style.colorScheme = mode; " +
+    "if (root.classList) { " +
+    "  root.classList.toggle('bs-theme-dark', mode === 'dark'); " +
+    "  root.classList.toggle('bs-theme-light', mode === 'light'); " +
+    "} " +
+    "}")
 private external fun wasmSetDocumentTheme(theme: String)
 
-@JsFun("(theme) => { const setTheme = (t) => { document.documentElement.setAttribute('data-bs-theme', t); }; if (document.documentElement) setTheme(theme); }")
+@JsFun("(theme) => { " +
+    "const root = document.documentElement; if (!root) return; " +
+    "const mode = String(theme || '').trim().toLowerCase() === 'light' ? 'light' : 'dark'; " +
+    "root.setAttribute('data-bs-theme', mode); " +
+    "if (root.style) root.style.colorScheme = mode; " +
+    "if (root.classList) { " +
+    "  root.classList.toggle('bs-theme-dark', mode === 'dark'); " +
+    "  root.classList.toggle('bs-theme-light', mode === 'light'); " +
+    "} " +
+    "}")
 private external fun wasmSyncBootstrapTheme(theme: String)
 
-@JsFun("(id, href) => { " +
+@JsFun("(id, href, beforeThemeAndApp) => { " +
     "const head = document.head; if (!head) return; " +
-    "const norm = (u) => { const s = String(u || '').split('?')[0].split('#')[0]; const idx = s.lastIndexOf('/'); return idx >= 0 ? s.substring(idx + 1) : s; }; " +
+    "const normPath = (u) => { " +
+    "  let s = String(u || '').trim().split('?')[0].split('#')[0].replace(/\\\\/g, '/'); " +
+    "  try { if (typeof window !== 'undefined' && window.location && /^[a-z]+:/i.test(s)) { s = new URL(s, window.location.href).pathname; } } catch (_e) {} " +
+    "  while (s.indexOf('./') === 0) s = s.substring(2); " +
+    "  while (s.indexOf('/') === 0) s = s.substring(1); " +
+    "  return s; " +
+    "}; " +
+    "const baseName = (s) => { const idx = s.lastIndexOf('/'); return idx >= 0 ? s.substring(idx + 1) : s; }; " +
+    "const linksMatch = (a, b) => { " +
+    "  if (a === b) return true; " +
+    "  const na = normPath(a); const nb = normPath(b); " +
+    "  if (!na || !nb) return false; " +
+    "  if (na === nb) return true; " +
+    "  if (na.indexOf('/') !== -1 && nb.indexOf('/') !== -1) { " +
+    "    return na.endsWith('/' + nb) || nb.endsWith('/' + na); " +
+    "  } " +
+    "  return baseName(na) === baseName(nb); " +
+    "}; " +
     "let link = document.getElementById(id); " +
     "if (!link) { " +
-    "  const targetBase = norm(href); " +
     "  const links = head.querySelectorAll(\"link[rel='stylesheet']\"); " +
     "  for (let i = 0; i < links.length; i++) { " +
     "    const c = links.item(i); const ch = c.getAttribute('href') || ''; " +
-    "    if (ch === href || (targetBase && norm(ch) === targetBase)) { link = c; if (!link.id) link.id = id; break; } " +
+    "    if (linksMatch(ch, href)) { link = c; if (!link.id) link.id = id; break; } " +
     "  } " +
     "} " +
-    "if (!link) { link = document.createElement('link'); link.id = id; link.setAttribute('rel', 'stylesheet'); link.setAttribute('href', href); head.appendChild(link); } " +
-    "else { const eh = link.getAttribute('href') || ''; if (!eh || norm(eh) !== norm(href) || (href.indexOf('?') !== -1 && eh.indexOf('?') === -1)) link.setAttribute('href', href); } " +
+    "let created = false; " +
+    "if (!link) { link = document.createElement('link'); link.id = id; link.setAttribute('rel', 'stylesheet'); link.setAttribute('href', href); created = true; } " +
+    "else { const eh = link.getAttribute('href') || ''; if (!eh || !linksMatch(eh, href) || (href.indexOf('?') !== -1 && eh.indexOf('?') === -1)) link.setAttribute('href', href); } " +
+    "if (beforeThemeAndApp) { " +
+    "  let anchor = null; " +
+    "  const kids = head.children; " +
+    "  let linkIdx = -1; let anchorIdx = -1; " +
+    "  for (let i = 0; i < kids.length; i++) { " +
+    "    const k = kids.item(i); if (!k) continue; " +
+    "    if (k === link) { linkIdx = i; continue; } " +
+    "    if (!anchor) { " +
+    "      const kid = k.id || ''; const tag = String(k.tagName || '').toLowerCase(); " +
+    "      if (kid === 'genericui-build-theme-css' || kid === 'genericui-runtime-theme-css') { anchor = k; anchorIdx = i; } " +
+    "      else if (tag === 'link' && String(k.getAttribute('rel') || '').toLowerCase() === 'stylesheet') { " +
+    "        const kh = String(k.getAttribute('href') || '').trim(); " +
+    "        if (kid.indexOf('genericui-app-css') === 0 || kh.indexOf('app/') === 0 || kh.indexOf('./app/') === 0 || kh.indexOf('/app/') !== -1) { anchor = k; anchorIdx = i; } " +
+    "      } " +
+    "    } " +
+    "  } " +
+    "  if (anchor && anchor.parentNode === head && (linkIdx < 0 || (anchorIdx >= 0 && linkIdx > anchorIdx))) { head.insertBefore(link, anchor); return; } " +
+    "  if (link.parentNode !== head) { head.appendChild(link); } " +
+    "} else if (created) { " +
+    "  const rt = document.getElementById('genericui-runtime-theme-css'); " +
+    "  if (rt && rt.parentNode === head) head.insertBefore(link, rt); else head.appendChild(link); " +
+    "} " +
     "}")
-private external fun wasmAddStyleSheetLink(id: String, href: String)
+private external fun wasmAddStyleSheetLink(id: String, href: String, beforeThemeAndApp: Boolean)
 
 @JsFun("(id) => { " +
     "const link = document.getElementById(id); if (link && link.parentNode) link.parentNode.removeChild(link); " +
@@ -1085,6 +1145,9 @@ private external fun wasmAlert(msg: String)
 
 @JsFun("(msg) => { return typeof window.confirm === 'function' ? !!window.confirm(msg) : true; }")
 private external fun wasmConfirm(msg: String): Boolean
+
+@JsFun("(msg, defVal) => { if (typeof window.prompt !== 'function') return defVal; const r = window.prompt(msg, defVal); return r === null || r === undefined ? null : String(r); }")
+private external fun wasmPrompt(msg: String, defVal: String): String?
 
 @JsFun("() => { try { return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined' && window.localStorage !== null; } catch (e) { return false; } }")
 private external fun wasmHasLocalStorage(): Boolean
@@ -1159,6 +1222,67 @@ private external fun wasmRegisterPopStateListener(
     cb: (String, Boolean, Int, Boolean, String) -> Unit
 )
 
+@JsFun("(peer, cb) => { " +
+    "try { " +
+    "  const prev = peer.__genericUiResizeObserver; " +
+    "  if (prev && typeof prev.disconnect === 'function') { prev.disconnect(); peer.__genericUiResizeObserver = null; } " +
+    "  peer.__genericUiLayoutSizeCb = cb; " +
+    "  const emitCurrent = () => { " +
+    "    if (peer.__genericUiLayoutSizeCb !== cb) return; " +
+    "    const w = (peer.clientWidth || peer.offsetWidth || 0) | 0; " +
+    "    const h = (peer.clientHeight || peer.offsetHeight || 0) | 0; " +
+    "    cb(w, h); " +
+    "  }; " +
+    "  if (typeof ResizeObserver === 'function') { " +
+    "    const observer = new ResizeObserver((entries) => { " +
+    "      const activeCb = peer.__genericUiLayoutSizeCb; " +
+    "      if (typeof activeCb !== 'function') return; " +
+    "      let w = (peer.clientWidth || peer.offsetWidth || 0) | 0; " +
+    "      let h = (peer.clientHeight || peer.offsetHeight || 0) | 0; " +
+    "      if (entries && entries.length > 0 && entries[0].contentRect) { " +
+    "        const cr = entries[0].contentRect; " +
+    "        if (cr.width > 0) w = Math.round(cr.width) | 0; " +
+    "        if (cr.height > 0) h = Math.round(cr.height) | 0; " +
+    "      } " +
+    "      activeCb(w, h); " +
+    "    }); " +
+    "    observer.observe(peer); " +
+    "    peer.__genericUiResizeObserver = observer; " +
+    "  } " +
+    "  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(emitCurrent); " +
+    "} catch (_e) {} }")
+private external fun wasmObserveElementLayoutSize(peer: JsAny, cb: (Int, Int) -> Unit)
+
+@JsFun("(peer) => { " +
+    "try { " +
+    "  const prev = peer.__genericUiResizeObserver; " +
+    "  if (prev && typeof prev.disconnect === 'function') prev.disconnect(); " +
+    "  peer.__genericUiResizeObserver = null; " +
+    "  peer.__genericUiLayoutSizeCb = null; " +
+    "} catch (_e) {} }")
+private external fun wasmUnobserveElementLayoutSize(peer: JsAny)
+
+@JsFun("(key) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; const e = s && s[key]; if (!e) return null; if (e.imageElement && typeof e.imageElement.src === 'string' && e.imageElement.src) return e.imageElement.src; if (typeof e.url === 'string' && e.url) return e.url; if (typeof e.relativeUrl === 'string' && e.relativeUrl) return e.relativeUrl; return (typeof e.dataUrl === 'string' && e.dataUrl) ? e.dataUrl : null; } catch (err) { return null; } }")
+private external fun wasmGetPreloadedResourceUrl(key: String): String?
+
+@JsFun("(key) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; const e = s && s[key]; if (!e) return null; const isImg = e.kind === 'image' || (typeof e.mimeType === 'string' && e.mimeType.toLowerCase().indexOf('image/') === 0) || !!e.imageElement; if (!isImg) return null; if (e.imageElement && typeof e.imageElement.src === 'string' && e.imageElement.src) return e.imageElement.src; if (typeof e.url === 'string' && e.url) return e.url; if (typeof e.relativeUrl === 'string' && e.relativeUrl) return e.relativeUrl; return (typeof e.dataUrl === 'string' && e.dataUrl) ? e.dataUrl : null; } catch (err) { return null; } }")
+private external fun wasmGetPreloadedImageUrl(key: String): String?
+
+@JsFun("(key) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; const e = s && s[key]; if (!e) return false; if (e.loaded === true) return true; if (e.imageElement && e.imageElement.complete === true) return true; return typeof e.dataUrl === 'string' && e.dataUrl.toLowerCase().indexOf('data:image/') === 0; } catch (err) { return false; } }")
+private external fun wasmIsPreloadedImageReady(key: String): Boolean
+
+@JsFun("(key) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; const e = s && s[key]; if (!e) return 0; const nw = (e.naturalWidth | 0) || (e.imageElement && (e.imageElement.naturalWidth | 0)) || 0; return nw > 0 ? nw : 0; } catch (err) { return 0; } }")
+private external fun wasmGetPreloadedImageWidth(key: String): Int
+
+@JsFun("(key) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; const e = s && s[key]; if (!e) return 0; const nh = (e.naturalHeight | 0) || (e.imageElement && (e.imageElement.naturalHeight | 0)) || 0; return nh > 0 ? nh : 0; } catch (err) { return 0; } }")
+private external fun wasmGetPreloadedImageHeight(key: String): Int
+
+@JsFun("(key) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; const e = s && s[key]; if (!e || !e.bytes) return -1; const b = e.bytes; return typeof b.length === 'number' ? (b.length | 0) : (typeof b.byteLength === 'number' ? (b.byteLength | 0) : -1); } catch (err) { return -1; } }")
+private external fun wasmGetPreloadedBytesLength(key: String): Int
+
+@JsFun("(key, onByte) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; const e = s && s[key]; const b = e && e.bytes; if (!b) return false; const len = typeof b.length === 'number' ? b.length : (typeof b.byteLength === 'number' ? b.byteLength : -1); if (len < 0) return false; for (let i = 0; i < len; i++) onByte(i, b[i] & 0xFF); return true; } catch (err) { return false; } }")
+private external fun wasmCopyPreloadedBytes(key: String, onByte: (Int, Int) -> Unit): Boolean
+
 @JsFun("(key) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; const e = s && s[key]; return (e && typeof e.dataUrl === 'string') ? e.dataUrl : null; } catch (err) { return null; } }")
 private external fun wasmGetPreloadedDataUrl(key: String): String?
 
@@ -1168,17 +1292,72 @@ private external fun wasmGetPreloadedText(key: String): String?
 @JsFun("(key) => { try { const g = typeof window !== 'undefined' ? window : globalThis; const s = g && g.__GENERICUI_PRELOADED_RESOURCES__; return !!(s && s[key]); } catch (err) { return false; } }")
 private external fun wasmHasPreloadedResource(key: String): Boolean
 
-@JsFun("(key, mimeType, dataUrl, text, hasText) => { try { const g = typeof window !== 'undefined' ? window : globalThis; if (!g.__GENERICUI_PRELOADED_RESOURCES__) g.__GENERICUI_PRELOADED_RESOURCES__ = {}; const rec = { id: key, path: key, name: key, mimeType: mimeType, dataUrl: dataUrl, text: hasText ? text : null }; if (typeof mimeType === 'string' && mimeType.indexOf('image/') === 0 && typeof Image === 'function') { const img = new Image(); img.decoding = 'async'; img.src = dataUrl; rec.imageElement = img; } g.__GENERICUI_PRELOADED_RESOURCES__[key] = rec; } catch (err) {} }")
-private external fun wasmSetPreloadedResource(
+@JsFun("(key, mimeType, dataUrl, text, hasText) => { try { const slash = key.lastIndexOf('/'); const base = slash >= 0 ? key.substring(slash + 1) : key; const dot = base.lastIndexOf('.'); const stem = dot > 0 ? base.substring(0, dot) : base; const rec = { id: key, path: key, name: stem, mimeType: mimeType, dataUrl: dataUrl, text: hasText ? text : null }; if (typeof mimeType === 'string' && mimeType.indexOf('image/') === 0 && typeof Image === 'function') { const img = new Image(); img.decoding = 'async'; img.src = dataUrl; rec.imageElement = img; } return rec; } catch (err) { return null; } }")
+private external fun wasmCreatePreloadedRecord(
     key: String,
     mimeType: String,
     dataUrl: String,
     text: String,
     hasText: Boolean
-)
+): JsAny?
+
+@JsFun("(key, url, mimeType, kind, loaded, naturalWidth, naturalHeight) => { try { const slash = key.lastIndexOf('/'); const base = slash >= 0 ? key.substring(slash + 1) : key; const dot = base.lastIndexOf('.'); const stem = dot > 0 ? base.substring(0, dot) : base; return { kind: kind, id: key, path: key, name: stem, url: url, relativeUrl: url, mimeType: mimeType, loaded: !!loaded, naturalWidth: naturalWidth | 0, naturalHeight: naturalHeight | 0 }; } catch (err) { return null; } }")
+private external fun wasmCreatePreloadedUrlRecord(
+    key: String,
+    url: String,
+    mimeType: String,
+    kind: String,
+    loaded: Boolean,
+    naturalWidth: Int,
+    naturalHeight: Int
+): JsAny?
+
+@JsFun("(key, rec, overwrite) => { try { if (!rec) return; const g = typeof window !== 'undefined' ? window : globalThis; if (!g.__GENERICUI_PRELOADED_RESOURCES__) g.__GENERICUI_PRELOADED_RESOURCES__ = {}; const store = g.__GENERICUI_PRELOADED_RESOURCES__; if (overwrite || !store[key]) store[key] = rec; } catch (err) {} }")
+private external fun wasmPutPreloadedRecordKey(key: String, rec: JsAny, overwrite: Boolean)
 
 @JsFun("() => { try { const g = typeof window !== 'undefined' ? window : globalThis; if (g) g.__GENERICUI_PRELOADED_RESOURCES__ = {}; } catch (err) {} }")
 private external fun wasmClearPreloadedResources()
+
+@JsFun(
+    "(relCandidate) => { " +
+        "try { " +
+        "  const g = typeof globalThis !== 'undefined' ? globalThis : null; " +
+        "  const proc = g && g.process ? g.process : null; " +
+        "  const rootDir = proc && proc.env ? proc.env.GENERICUI_WEB_RESOURCE_ROOT : null; " +
+        "  if (typeof rootDir !== 'string' || !rootDir.trim()) return null; " +
+        "  let fs = null; " +
+        "  let path = null; " +
+        "  if (proc && typeof proc.getBuiltinModule === 'function') { " +
+        "    try { fs = proc.getBuiltinModule('node:fs') || proc.getBuiltinModule('fs'); } catch (_e) {} " +
+        "    try { path = proc.getBuiltinModule('node:path') || proc.getBuiltinModule('path'); } catch (_e) {} " +
+        "  } " +
+        "  if (!fs || !path) { " +
+        "    const reqFn = (g && typeof g['require'] === 'function') " +
+        "      ? g['require'] " +
+        "      : (proc && proc.mainModule && typeof proc.mainModule['require'] === 'function' " +
+        "        ? proc.mainModule['require'].bind(proc.mainModule) : null); " +
+        "    if (reqFn) { " +
+        "      if (!fs) { try { fs = reqFn('node:fs') || reqFn('fs'); } catch (_e) {} } " +
+        "      if (!path) { try { path = reqFn('node:path') || reqFn('path'); } catch (_e) {} } " +
+        "    } " +
+        "  } " +
+        "  if (!fs || !path) return null; " +
+        "  const rootAbs = path.resolve(rootDir); " +
+        "  const targetAbs = path.resolve(rootAbs, relCandidate); " +
+        "  const rootPrefix = rootAbs.endsWith(path.sep) ? rootAbs : (rootAbs + path.sep); " +
+        "  if (targetAbs !== rootAbs && !targetAbs.startsWith(rootPrefix)) return null; " +
+        "  if (!fs.existsSync(targetAbs)) return null; " +
+        "  const st = fs.statSync(targetAbs); " +
+        "  if (!st || typeof st.isFile !== 'function' || !st.isFile()) return null; " +
+        "  const buf = fs.readFileSync(targetAbs); " +
+        "  if (!buf) return null; " +
+        "  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') { " +
+        "    return Buffer.from(buf).toString('base64'); " +
+        "  } " +
+        "  return null; " +
+        "} catch (_e) { return null; } }"
+)
+private external fun wasmReadNodeStagedResourceBase64(relCandidate: String): String?
 
 @JsFun("(key) => { " +
     "try { " +
@@ -1223,10 +1402,12 @@ private external fun wasmFindPreloadedRecordByBytes(
     "try { " +
     "  if (!rec) return 0; " +
     "  let img = rec.imageElement; " +
-    "  if ((!img || !img.complete || !(img.naturalWidth > 0)) && typeof rec.dataUrl === 'string' && rec.dataUrl.indexOf('data:image/') === 0 && typeof Image === 'function') { " +
-    "    img = new Image(); img.src = rec.dataUrl; rec.imageElement = img; " +
+    "  const urlCandidate = (typeof rec.url === 'string' && rec.url) ? rec.url : ((typeof rec.dataUrl === 'string' && rec.dataUrl) ? rec.dataUrl : ''); " +
+    "  if ((!img || !img.complete || !(img.naturalWidth > 0)) && urlCandidate && (urlCandidate.indexOf('data:image/') === 0 || rec.kind === 'image' || (typeof rec.mimeType === 'string' && rec.mimeType.indexOf('image/') === 0)) && typeof Image === 'function') { " +
+    "    if (!img) { img = new Image(); img.decoding = 'async'; img.src = urlCandidate; rec.imageElement = img; } " +
     "  } " +
     "  if (img && img.complete && img.naturalWidth > 0) return img.naturalWidth | 0; " +
+    "  if (rec.naturalWidth > 0) return rec.naturalWidth | 0; " +
     "  return 0; " +
     "} catch (_e) { return 0; } }")
 private external fun wasmGetPreloadedRecordWidth(rec: JsAny): Int
@@ -1236,6 +1417,7 @@ private external fun wasmGetPreloadedRecordWidth(rec: JsAny): Int
     "  if (!rec) return 0; " +
     "  const img = rec.imageElement; " +
     "  if (img && img.complete && img.naturalHeight > 0) return img.naturalHeight | 0; " +
+    "  if (rec.naturalHeight > 0) return rec.naturalHeight | 0; " +
     "  return 0; " +
     "} catch (_e) { return 0; } }")
 private external fun wasmGetPreloadedRecordHeight(rec: JsAny): Int
@@ -1293,153 +1475,6 @@ private external fun wasmReadCanvasRgbaPixels(
     outH: Int,
     emitFourBytes: (Int, Int) -> Unit
 ): Boolean
-
-@JsFun("(peer, onPlay, onPlaying, onPause, onEnded, onWaiting, onCanPlay, onLoadedData, onSeeked, onTimeUpdate, onDurationChange, onLoadedMetadata, onBufferedSync, onProgress, onError) => { " +
-    "try { " +
-    "  if (peer.__genericUiMediaAttached) return; " +
-    "  peer.__genericUiMediaAttached = true; " +
-    "  const syncBuffered = (fireProgress) => { " +
-    "    try { " +
-    "      const b = peer.buffered; " +
-    "      if (b && b.length > 0) { " +
-    "        const parts = []; " +
-    "        let maxEnd = 0; " +
-    "        for (let i = 0; i < b.length; i++) { " +
-    "          const s = Math.max(0, b.start(i) || 0); " +
-    "          const e = Math.max(s, b.end(i) || 0); " +
-    "          if (!isNaN(s) && !isNaN(e) && e > s) { " +
-    "            parts.push(s + '-' + e); " +
-    "            if (e > maxEnd) maxEnd = e; " +
-    "          } " +
-    "        } " +
-    "        if (parts.length > 0) { " +
-    "          onBufferedSync(parts.join(','), maxEnd); " +
-    "        } " +
-    "        if (fireProgress && typeof maxEnd === 'number' && !isNaN(maxEnd) && maxEnd >= 0) { " +
-    "          onProgress(maxEnd); " +
-    "        } " +
-    "      } " +
-    "    } catch (_e) {} " +
-    "  }; " +
-    "  peer.addEventListener('play', () => { onPlay(); }); " +
-    "  peer.addEventListener('playing', () => { onPlaying(); }); " +
-    "  peer.addEventListener('pause', () => { onPause(); }); " +
-    "  peer.addEventListener('ended', () => { onEnded(); }); " +
-    "  peer.addEventListener('waiting', () => { onWaiting(); }); " +
-    "  peer.addEventListener('canplay', () => { syncBuffered(false); onCanPlay(); }); " +
-    "  peer.addEventListener('loadeddata', () => { syncBuffered(false); onLoadedData(); }); " +
-    "  peer.addEventListener('seeked', () => { syncBuffered(false); onSeeked(); }); " +
-    "  peer.addEventListener('timeupdate', () => { " +
-    "    syncBuffered(false); " +
-    "    const ct = typeof peer.currentTime === 'number' && !isNaN(peer.currentTime) ? peer.currentTime : 0; " +
-    "    if (ct >= 0) onTimeUpdate(ct); " +
-    "  }); " +
-    "  const syncDur = () => { " +
-    "    const d = typeof peer.duration === 'number' && isFinite(peer.duration) ? peer.duration : 0; " +
-    "    if (d > 0) onDurationChange(d); " +
-    "  }; " +
-    "  peer.addEventListener('durationchange', syncDur); " +
-    "  peer.addEventListener('loadedmetadata', () => { syncDur(); syncBuffered(false); onLoadedMetadata(); }); " +
-    "  peer.addEventListener('progress', () => { syncBuffered(true); }); " +
-    "  peer.addEventListener('error', () => { " +
-    "    const errObj = peer.error; " +
-    "    const msg = (errObj && errObj.message) ? String(errObj.message) : (errObj && errObj.code ? ('MediaError code ' + errObj.code) : 'Media playback error'); " +
-    "    onError(msg); " +
-    "  }); " +
-    "} catch (_e) {} }")
-private external fun wasmAttachMediaListeners(
-    peer: JsAny,
-    onPlay: () -> Unit,
-    onPlaying: () -> Unit,
-    onPause: () -> Unit,
-    onEnded: () -> Unit,
-    onWaiting: () -> Unit,
-    onCanPlay: () -> Unit,
-    onLoadedData: () -> Unit,
-    onSeeked: () -> Unit,
-    onTimeUpdate: (Double) -> Unit,
-    onDurationChange: (Double) -> Unit,
-    onLoadedMetadata: () -> Unit,
-    onBufferedSync: (String, Double) -> Unit,
-    onProgress: (Double) -> Unit,
-    onError: (String) -> Unit
-)
-
-@JsFun("(peer, tagName, mimeType) => { " +
-    "try { " +
-    "  const tag = (tagName && String(tagName).toLowerCase() === 'audio') ? 'audio' : 'video'; " +
-    "  const el = (peer && typeof peer.canPlayType === 'function') ? peer : (typeof document !== 'undefined' ? document.createElement(tag) : null); " +
-    "  if (!el || typeof el.canPlayType !== 'function') return false; " +
-    "  const res = String(el.canPlayType(mimeType) || '').trim().toLowerCase(); " +
-    "  return res === 'probably' || res === 'maybe'; " +
-    "} catch (_e) { return false; } }")
-private external fun wasmMediaCanPlayType(peer: JsAny?, tagName: String, mimeType: String): Boolean
-
-@JsFun("(peer, seekOffsetSeconds) => { " +
-    "try { " +
-    "  const preloadAttr = String((typeof peer.getAttribute === 'function' && peer.getAttribute('preload')) || peer.preload || '').trim().toLowerCase(); " +
-    "  if (preloadAttr !== 'none') { peer.preload = 'auto'; } " +
-    "  if (typeof peer.load === 'function') peer.load(); " +
-    "  const isVideo = String(peer.tagName || '').toLowerCase() === 'video'; " +
-    "  const rawSrc = String((typeof peer.getAttribute === 'function' && peer.getAttribute('src')) || peer.src || ''); " +
-    "  const isTranscodeSrc = /(?:[?&]mode=transcode|\\/v1\\/transcode\\/|[?&](?:start|start_seconds|tv|ta|tc)=)/i.test(rawSrc); " +
-    "  const applySeek = () => { " +
-    "    try { " +
-    "      if (seekOffsetSeconds > 0) { peer.currentTime = seekOffsetSeconds; } " +
-    "      else if (isVideo && !isTranscodeSrc && peer.paused !== false && preloadAttr !== 'none') { peer.currentTime = 0.001; } " +
-    "    } catch (_e) {} " +
-    "  }; " +
-    "  if ((peer.readyState || 0) >= 1) applySeek(); " +
-    "  else { " +
-    "    let applied = false; " +
-    "    const listener = () => { if (!applied) { applied = true; peer.removeEventListener('loadedmetadata', listener); applySeek(); } }; " +
-    "    peer.addEventListener('loadedmetadata', listener); " +
-    "  } " +
-    "  return true; " +
-    "} catch (_e) { return false; } }")
-private external fun wasmMediaLoad(peer: JsAny, seekOffsetSeconds: Double): Boolean
-
-@JsFun("(peer, onRejected) => { " +
-    "try { " +
-    "  if (typeof peer.play !== 'function') return false; " +
-    "  const p = peer.play(); " +
-    "  if (p && typeof p.catch === 'function') { " +
-    "    p.catch((err) => { " +
-    "      const errName = (err && err.name) ? String(err.name) : ''; " +
-    "      const msg = (err && err.message) ? String(err.message) : String(err || 'Playback blocked'); " +
-    "      const low = msg.toLowerCase(); " +
-    "      if (errName === 'AbortError' || low.indexOf('aborterror') !== -1 || low.indexOf('interrupted by a call to pause') !== -1 || low.indexOf('interrupted by a new load request') !== -1) return; " +
-    "      onRejected(msg); " +
-    "    }); " +
-    "  } " +
-    "  return true; " +
-    "} catch (e) { onRejected((e && e.message) ? String(e.message) : String(e || 'Playback failed')); return false; } }")
-private external fun wasmMediaPlay(peer: JsAny, onRejected: (String) -> Unit): Boolean
-
-@JsFun("(peer) => { try { if (typeof peer.pause === 'function') { peer.pause(); return true; } } catch (_e) {} return false; }")
-private external fun wasmMediaPause(peer: JsAny): Boolean
-
-@JsFun("(peer, seconds) => { " +
-    "try { " +
-    "  const s = seconds < 0 ? 0 : seconds; " +
-    "  if ((peer.readyState || 0) >= 1) { peer.currentTime = s; } " +
-    "  else { " +
-    "    let applied = false; " +
-    "    const listener = () => { if (!applied) { applied = true; peer.removeEventListener('loadedmetadata', listener); try { peer.currentTime = s; } catch (_e) {} } }; " +
-    "    peer.addEventListener('loadedmetadata', listener); " +
-    "  } " +
-    "  return true; " +
-    "} catch (_e) { return false; } }")
-private external fun wasmMediaSeekTo(peer: JsAny, seconds: Double): Boolean
-
-@JsFun("(peer, volume) => { try { peer.volume = Math.max(0, Math.min(1, volume)); return true; } catch (_e) { return false; } }")
-private external fun wasmMediaSetVolume(peer: JsAny, volume: Float): Boolean
-
-@JsFun("(peer, muted) => { try { peer.muted = !!muted; return true; } catch (_e) { return false; } }")
-private external fun wasmMediaSetMuted(peer: JsAny, muted: Boolean): Boolean
-
-@JsFun("(peer, rate) => { try { peer.playbackRate = Math.max(0.25, Math.min(4, rate)); return true; } catch (_e) { return false; } }")
-private external fun wasmMediaSetPlaybackRate(peer: JsAny, rate: Float): Boolean
 
 @JsFun("(text, typeSuffix) => { try { const g = typeof window !== 'undefined' ? window : globalThis; if (g && g.GenericUiSplash) { if (typeof g.GenericUiSplash.setStatus === 'function') g.GenericUiSplash.setStatus(text, typeSuffix); else if (typeof g.GenericUiSplash.setApplicationStatus === 'function') g.GenericUiSplash.setApplicationStatus(text, typeSuffix); } } catch (_e) {} }")
 private external fun wasmSetSplashStatus(text: String, typeSuffix: String)
@@ -1598,10 +1633,14 @@ actual object WebBrowserDomBridge {
                 }
             },
             onFocus = { isEditable ->
-                if (isEditable) {
-                    com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = true
+                if (findEnclosingWebBaseNativeImpl(model)?.isEffectivelyFocusableInDom() == false) {
+                    wasmForceBlurElement(peer)
+                } else {
+                    if (isEditable) {
+                        com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = true
+                    }
+                    model.dispatchFromBrowser("focus", null)
                 }
-                model.dispatchFromBrowser("focus", null)
             },
             onBlur = { isEditable ->
                 if (isEditable) {
@@ -1964,15 +2003,21 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun setDocumentTheme(theme: String) {
-        if (isBrowserEnvironment) wasmSetDocumentTheme(theme)
+        val resolved = recordDocumentThemeState(theme)
+        if (isBrowserEnvironment) wasmSetDocumentTheme(resolved)
     }
 
     actual fun syncBootstrapTheme(themeCssValue: String) {
-        if (isBrowserEnvironment) wasmSyncBootstrapTheme(themeCssValue)
+        val resolved = recordDocumentThemeState(themeCssValue)
+        if (isBrowserEnvironment) wasmSyncBootstrapTheme(resolved)
     }
 
     actual fun addStyleSheetLink(id: String, href: String) {
-        if (isBrowserEnvironment) wasmAddStyleSheetLink(id, href)
+        if (isBrowserEnvironment) wasmAddStyleSheetLink(id, href, false)
+    }
+
+    actual fun addStyleSheetLinkBeforeThemeAndApp(id: String, href: String) {
+        if (isBrowserEnvironment) wasmAddStyleSheetLink(id, href, true)
     }
 
     actual fun removeStyleSheetLink(id: String) {
@@ -2012,6 +2057,23 @@ actual object WebBrowserDomBridge {
     actual fun registerWindowResize(onResize: (Int, Int) -> Unit) {
         if (!isBrowserEnvironment) return
         wasmRegisterWindowResize(onResize)
+    }
+
+    actual fun observeElementLayoutSize(
+        element: WebDomElement,
+        onSizeChanged: ((widthPx: Int, heightPx: Int) -> Unit)?
+    ) {
+        if (!isBrowserEnvironment) return
+        val peer = element.browserPeer as? JsAny ?: return
+        if (onSizeChanged == null) {
+            wasmUnobserveElementLayoutSize(peer)
+            return
+        }
+        wasmObserveElementLayoutSize(peer) { w, h ->
+            element.clientWidth = w
+            element.clientHeight = h
+            onSizeChanged(w, h)
+        }
     }
 
     actual fun schedulePostLayoutPass(block: () -> Unit) {
@@ -2089,7 +2151,8 @@ actual object WebBrowserDomBridge {
     actual fun showConfirm(message: String): Boolean =
         if (isBrowserEnvironment) wasmConfirm(message) else true
 
-    actual fun showPrompt(message: String, defaultValue: String): String? = defaultValue
+    actual fun showPrompt(message: String, defaultValue: String): String? =
+        if (isBrowserEnvironment) wasmPrompt(message, defaultValue) else defaultValue
 
     actual val hasLocalStorage: Boolean
         get() = isBrowserEnvironment && wasmHasLocalStorage()
@@ -2266,6 +2329,38 @@ actual object WebBrowserDomBridge {
         }
     }
 
+    actual fun getPreloadedResourceUrl(key: String): String? {
+        for (candidate in expandPreloadedResourceLookupKeys(key)) {
+            val found = wasmGetPreloadedResourceUrl(candidate)
+            if (!found.isNullOrBlank()) return found
+        }
+        return getPreloadedUrlFromMemory(key)
+    }
+
+    actual fun getPreloadedImageUrl(key: String): String? {
+        for (candidate in expandPreloadedResourceLookupKeys(key)) {
+            val found = wasmGetPreloadedImageUrl(candidate)
+            if (!found.isNullOrBlank()) return found
+        }
+        return getPreloadedImageUrlFromMemory(key)
+    }
+
+    actual fun isPreloadedImageReady(key: String): Boolean {
+        for (candidate in expandPreloadedResourceLookupKeys(key)) {
+            if (wasmIsPreloadedImageReady(candidate)) return true
+        }
+        return isPreloadedImageReadyFromMemory(key)
+    }
+
+    actual fun getPreloadedImageDimensions(key: String): Pair<Int, Int>? {
+        for (candidate in expandPreloadedResourceLookupKeys(key)) {
+            val w = wasmGetPreloadedImageWidth(candidate)
+            val h = wasmGetPreloadedImageHeight(candidate)
+            if (w > 0 && h > 0) return w to h
+        }
+        return getPreloadedImageDimensionsFromMemory(key)
+    }
+
     actual fun getPreloadedResourceDataUrl(key: String): String? {
         getPreloadedDataUrlFromMemory(key)?.let { return it }
         for (candidate in expandPreloadedResourceLookupKeys(key)) {
@@ -2277,6 +2372,19 @@ actual object WebBrowserDomBridge {
 
     actual fun getPreloadedResourceBytes(key: String): ByteArray? {
         getPreloadedBytesFromMemory(key)?.let { return it }
+        for (candidate in expandPreloadedResourceLookupKeys(key)) {
+            val len = wasmGetPreloadedBytesLength(candidate)
+            if (len >= 0) {
+                val out = ByteArray(len)
+                if (wasmCopyPreloadedBytes(candidate) { idx, byteVal ->
+                        if (idx in out.indices) {
+                            out[idx] = byteVal.toByte()
+                        }
+                    }) {
+                    return out
+                }
+            }
+        }
         val dataUrl = getPreloadedResourceDataUrl(key)
         if (!dataUrl.isNullOrBlank()) {
             DataUrlCodec.decodeBytes(dataUrl)?.let { return it }
@@ -2298,6 +2406,7 @@ actual object WebBrowserDomBridge {
         if (!dataUrl.isNullOrBlank()) {
             return DataUrlCodec.decodeUtf8Text(dataUrl)
         }
+        getPreloadedResourceBytes(key)?.let { return it.decodeToString() }
         return null
     }
 
@@ -2311,20 +2420,68 @@ actual object WebBrowserDomBridge {
 
     actual fun registerPreloadedResource(key: String, mimeType: String, bytes: ByteArray, text: String?) {
         val (resolvedMime, dataUrl, resolvedText) = registerPreloadedResourceInMemory(key, mimeType, bytes, text)
-        for (candidate in expandPreloadedResourceLookupKeys(key)) {
-            wasmSetPreloadedResource(
-                key = candidate,
-                mimeType = resolvedMime,
-                dataUrl = dataUrl,
-                text = resolvedText ?: "",
-                hasText = resolvedText != null
-            )
+        val record = wasmCreatePreloadedRecord(
+            key = key,
+            mimeType = resolvedMime,
+            dataUrl = dataUrl,
+            text = resolvedText ?: "",
+            hasText = resolvedText != null
+        ) ?: return
+        val (scopedKeys, unscopedKeys) = expandPreloadedResourceRegistrationKeys(key)
+        for (candidate in scopedKeys) {
+            wasmPutPreloadedRecordKey(candidate, record, overwrite = true)
+        }
+        for (candidate in unscopedKeys) {
+            wasmPutPreloadedRecordKey(candidate, record, overwrite = false)
+        }
+    }
+
+    actual fun registerPreloadedResourceUrl(
+        key: String,
+        url: String,
+        mimeType: String,
+        kind: String,
+        loaded: Boolean,
+        naturalWidth: Int,
+        naturalHeight: Int
+    ) {
+        registerPreloadedResourceUrlInMemory(key, url, mimeType, kind, loaded, naturalWidth, naturalHeight)
+        val resolvedMime = mimeType.trim().ifEmpty { DataUrlCodec.guessMimeType(key) }
+        val record = wasmCreatePreloadedUrlRecord(
+            key = key,
+            url = url,
+            mimeType = resolvedMime,
+            kind = kind,
+            loaded = loaded,
+            naturalWidth = naturalWidth,
+            naturalHeight = naturalHeight
+        ) ?: return
+        val (scopedKeys, unscopedKeys) = expandPreloadedResourceRegistrationKeys(key)
+        for (candidate in scopedKeys) {
+            wasmPutPreloadedRecordKey(candidate, record, overwrite = true)
+        }
+        for (candidate in unscopedKeys) {
+            wasmPutPreloadedRecordKey(candidate, record, overwrite = false)
         }
     }
 
     actual fun clearPreloadedResources() {
         clearPreloadedResourcesInMemory()
         wasmClearPreloadedResources()
+    }
+
+    actual internal fun readNodeStagedResourceBytes(relativePath: String): ByteArray? {
+        if (isBrowserEnvironment || relativePath.isBlank()) return null
+        val candidates = expandNodeStagedResourceCandidatePaths(relativePath)
+        if (candidates.isEmpty()) return null
+        for (candidate in candidates) {
+            val b64 = wasmReadNodeStagedResourceBase64(candidate) ?: continue
+            val decoded = DataUrlCodec.decodeBytes("data:application/octet-stream;base64,$b64")
+            if (decoded != null) {
+                return decoded
+            }
+        }
+        return null
     }
 
     actual fun surfacePeerToDataUrl(peer: Any?, mimeType: String): String? {
@@ -2441,98 +2598,13 @@ actual object WebBrowserDomBridge {
         )
     }
 
-    actual fun attachMediaElementListeners(element: WebDomElement) {
-        if (!isBrowserEnvironment) return
-        val peer = element.browserPeer as? JsAny ?: return
-        wasmAttachMediaListeners(
-            peer = peer,
-            onPlay = { element.dispatchFromBrowser("play", null) },
-            onPlaying = { element.dispatchFromBrowser("playing", null) },
-            onPause = { element.dispatchFromBrowser("pause", null) },
-            onEnded = { element.dispatchFromBrowser("ended", null) },
-            onWaiting = { element.dispatchFromBrowser("waiting", null) },
-            onCanPlay = { element.dispatchFromBrowser("canplay", null) },
-            onLoadedData = { element.dispatchFromBrowser("loadeddata", null) },
-            onSeeked = { element.dispatchFromBrowser("seeked", null) },
-            onTimeUpdate = { ctSeconds ->
-                element.setAttribute("data-current-time", ctSeconds.toString())
-                element.dispatchFromBrowser("timeupdate", ctSeconds)
-            },
-            onDurationChange = { durSeconds ->
-                element.setAttribute("data-duration", durSeconds.toString())
-                element.dispatchFromBrowser("durationchange", durSeconds)
-            },
-            onLoadedMetadata = {
-                element.dispatchFromBrowser("loadedmetadata", null)
-            },
-            onBufferedSync = { rangesStr, maxEnd ->
-                element.setAttribute("data-buffered-ranges", rangesStr)
-                element.setAttribute("data-buffered-time", maxEnd.toString())
-            },
-            onProgress = { endSec ->
-                element.setAttribute("data-buffered-time", endSec.toString())
-                element.dispatchFromBrowser("progress", endSec)
-            },
-            onError = { errMsg ->
-                element.dispatchFromBrowser("error", errMsg)
-            }
-        )
-    }
+    actual fun unwrapBrowserElement(element: WebDomElement): Any? = element.browserPeer
 
-    actual fun mediaCanPlayType(element: WebDomElement, mimeType: String): Boolean {
-        if (!isBrowserEnvironment) return false
-        return wasmMediaCanPlayType(element.browserPeer as? JsAny, element.tagName, mimeType)
-    }
+    actual fun <T> withBrowserPeer(element: WebDomElement, block: (Any?) -> T): T =
+        block(element.browserPeer)
 
-    actual fun mediaLoad(element: WebDomElement, seekOffsetSeconds: Double): Boolean {
-        element.removeAttribute("data-last-seek-sec")
-        val preloadAttr = element.getAttribute("preload")?.trim()?.lowercase()
-        if (preloadAttr != "none") {
-            element.setAttribute("preload", preloadAttr ?: "auto")
-        }
-        if (!isBrowserEnvironment) return false
-        val peer = element.browserPeer as? JsAny ?: return false
-        return wasmMediaLoad(peer, seekOffsetSeconds)
-    }
-
-    actual fun mediaPlay(element: WebDomElement, onRejected: ((String) -> Unit)?): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer = element.browserPeer as? JsAny ?: return false
-        return wasmMediaPlay(peer) { err ->
-            onRejected?.invoke(err)
-        }
-    }
-
-    actual fun mediaPause(element: WebDomElement): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer = element.browserPeer as? JsAny ?: return false
-        return wasmMediaPause(peer)
-    }
-
-    actual fun mediaSeekTo(element: WebDomElement, seconds: Double): Boolean {
-        val clamped = seconds.coerceAtLeast(0.0)
-        element.setAttribute("data-last-seek-sec", clamped.toString())
-        if (!isBrowserEnvironment) return false
-        val peer = element.browserPeer as? JsAny ?: return false
-        return wasmMediaSeekTo(peer, clamped)
-    }
-
-    actual fun mediaSetVolume(element: WebDomElement, volume: Float): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer = element.browserPeer as? JsAny ?: return false
-        return wasmMediaSetVolume(peer, volume)
-    }
-
-    actual fun mediaSetMuted(element: WebDomElement, muted: Boolean): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer = element.browserPeer as? JsAny ?: return false
-        return wasmMediaSetMuted(peer, muted)
-    }
-
-    actual fun mediaSetPlaybackRate(element: WebDomElement, rate: Float): Boolean {
-        if (!isBrowserEnvironment) return false
-        val peer = element.browserPeer as? JsAny ?: return false
-        return wasmMediaSetPlaybackRate(peer, rate)
+    actual fun dispatchBrowserElementEvent(element: WebDomElement, eventType: String, payload: Any?) {
+        element.dispatchFromBrowser(eventType, payload)
     }
 
     actual fun installModalFocusTrap(modalElement: WebDomElement) {
@@ -2615,40 +2687,40 @@ actual object WebBrowserDomBridge {
         )
     }
 
-    actual fun setWebSplashStatus(statusText: String, type: BootstrapType) {
+    actual fun setSplashScreenStatus(statusText: String, type: BootstrapType) {
         val trimmed = statusText.trim().ifEmpty { WebSplashConfig.STATUS_INITIALIZING }
-        lastWebSplashStatus = trimmed
-        lastWebSplashStatusType = type
+        lastSplashScreenStatus = trimmed
+        lastSplashScreenStatusType = type
         if (!isBrowserEnvironment) return
         wasmSetSplashStatus(trimmed, type.cssSuffix)
     }
 
-    actual fun setWebSplashProgress(progressPercent: Int, type: BootstrapType) {
+    actual fun setSplashScreenProgress(progressPercent: Int, type: BootstrapType) {
         val clamped = progressPercent.coerceIn(0, 100)
-        lastWebSplashProgress = clamped
-        lastWebSplashProgressType = type
+        lastSplashScreenProgress = clamped
+        lastSplashScreenProgressType = type
         if (!isBrowserEnvironment) return
         wasmSetSplashProgress(clamped, type.cssSuffix)
     }
 
-    actual fun setWebSplashError(message: String, stackTrace: String?, title: String) {
+    actual fun setSplashScreenError(message: String, stackTrace: String?, title: String) {
         val resolvedTitle = title.trim().ifEmpty { WebSplashConfig.STATUS_ERROR }
-        lastWebSplashStatus = WebSplashConfig.STATUS_ERROR
-        lastWebSplashStatusType = BootstrapType.DANGER
-        lastWebSplashProgress = 100
-        lastWebSplashProgressType = BootstrapType.DANGER
-        lastWebSplashErrorMessage = message
-        lastWebSplashErrorStack = stackTrace
-        lastWebSplashErrorTitle = resolvedTitle
+        lastSplashScreenStatus = WebSplashConfig.STATUS_ERROR
+        lastSplashScreenStatusType = BootstrapType.DANGER
+        lastSplashScreenProgress = 100
+        lastSplashScreenProgressType = BootstrapType.DANGER
+        lastSplashScreenErrorMessage = message
+        lastSplashScreenErrorStack = stackTrace
+        lastSplashScreenErrorTitle = resolvedTitle
         if (!isBrowserEnvironment) return
         wasmSetSplashError(message, stackTrace ?: "", resolvedTitle)
     }
 
-    actual fun finishWebSplash(fadeDurationMs: Int) {
-        lastWebSplashStatus = WebSplashConfig.STATUS_READY
-        lastWebSplashStatusType = BootstrapType.SUCCESS
-        lastWebSplashProgress = 100
-        isWebSplashFinished = true
+    actual fun finishSplashScreen(fadeDurationMs: Int) {
+        lastSplashScreenStatus = WebSplashConfig.STATUS_READY
+        lastSplashScreenStatusType = BootstrapType.SUCCESS
+        lastSplashScreenProgress = 100
+        isSplashScreenFinished = true
         if (!isBrowserEnvironment) return
         wasmFinishSplash(fadeDurationMs.coerceAtLeast(0))
     }
@@ -2670,6 +2742,142 @@ actual object WebBrowserDomBridge {
         if (!isBrowserEnvironment) return {}
         return wasmObserveDocumentVisibility { hidden -> listener(hidden) }
     }
+
+    actual val hasNavigatorPermissionsApi: Boolean
+        get() = isBrowserEnvironment && wasmHasNavigatorPermissionsApi()
+
+    actual fun queryNavigatorPermission(permissionName: String, onStateChanged: (String?) -> Unit) {
+        if (!hasNavigatorPermissionsApi) {
+            onStateChanged(null)
+            return
+        }
+        wasmQueryNavigatorPermission(permissionName) { rawState ->
+            onStateChanged(rawState.ifBlank { null })
+        }
+    }
+
+    actual fun requestMediaDevicePermission(video: Boolean, audio: Boolean, onResult: (String?) -> Unit) {
+        if (!isBrowserEnvironment) {
+            onResult(null)
+            return
+        }
+        wasmRequestMediaDevicePermission(video, audio) { rawState ->
+            onResult(rawState.ifBlank { null })
+        }
+    }
+
+    actual fun requestGeolocationPermission(onResult: (String?) -> Unit) {
+        if (!isBrowserEnvironment) {
+            onResult(null)
+            return
+        }
+        wasmRequestGeolocationPermission { rawState ->
+            onResult(rawState.ifBlank { null })
+        }
+    }
+
+    actual fun isBrowserNotificationSupported(): Boolean =
+        isBrowserEnvironment && wasmIsBrowserNotificationSupported()
+
+    actual fun getBrowserNotificationPermission(): String =
+        if (!isBrowserNotificationSupported()) "unsupported" else wasmGetBrowserNotificationPermission()
+
+    actual fun requestBrowserNotificationPermission(onResult: (String) -> Unit) {
+        if (!isBrowserNotificationSupported()) {
+            onResult("unsupported")
+            return
+        }
+        wasmRequestBrowserNotificationPermission { perm -> onResult(perm) }
+    }
+
+    actual fun openBrowserNotification(
+        title: String,
+        body: String,
+        iconUrl: String?,
+        tag: String,
+        requireInteraction: Boolean,
+        onClicked: () -> Unit,
+        onClosed: () -> Unit
+    ): Int {
+        if (!isBrowserNotificationSupported()) return -1
+        return wasmOpenBrowserNotification(
+            title = title,
+            body = body,
+            iconUrl = iconUrl ?: "",
+            tag = tag,
+            requireInteraction = requireInteraction,
+            onClicked = onClicked,
+            onClosed = onClosed
+        )
+    }
+
+    actual fun closeBrowserNotification(handleId: Int): Boolean {
+        if (handleId <= 0 || !isBrowserEnvironment) return false
+        return wasmCloseBrowserNotification(handleId)
+    }
+
+    actual fun presentNativeDialog(dialogElement: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer = dialogElement.browserPeer as? JsAny ?: return
+        wasmPresentNativeDialog(peer)
+    }
+
+    actual fun dismissNativeDialog(dialogElement: WebDomElement) {
+        if (!isBrowserEnvironment) return
+        val peer = dialogElement.browserPeer as? JsAny ?: return
+        wasmDismissNativeDialog(peer)
+    }
+
+    actual fun isAppBadgeSupported(): Boolean {
+        if (headlessAppBadgeHandler != null) return true
+        return isBrowserEnvironment && wasmIsAppBadgeSupported()
+    }
+
+    actual fun setAppBadge(badge: String?): Boolean {
+        headlessAppBadgeHandler?.let { return it(badge) }
+        if (!isBrowserEnvironment) return false
+        val hasBadge = !badge.isNullOrBlank()
+        val badgeCount = badge?.trim()?.toIntOrNull()?.takeIf { it >= 0 } ?: -1
+        return wasmSetAppBadge(hasBadge, badgeCount)
+    }
+
+    actual val hasNavigatorWakeLockApi: Boolean
+        get() = isBrowserEnvironment && wasmHasNavigatorWakeLockApi()
+
+    actual fun setScreenWakeLockEnabled(enabled: Boolean) {
+        screenWakeLockDesiredState = enabled
+        if (!isBrowserEnvironment) return
+        wasmSetScreenWakeLock(enabled)
+    }
+
+    actual fun hasNavigatorClipboardApi(): Boolean =
+        isBrowserEnvironment && wasmHasNavigatorClipboardApi()
+
+    actual fun readBrowserClipboardTextAsync(onResult: (String?) -> Unit) {
+        if (!isBrowserEnvironment) {
+            onResult(cachedClipboardTextState)
+            return
+        }
+        wasmReadClipboardText { ok, txt ->
+            if (ok) {
+                cachedClipboardTextState = txt
+                onResult(txt)
+            } else {
+                onResult(null)
+            }
+        }
+    }
+
+    actual fun writeBrowserClipboardTextAsync(text: String, onComplete: () -> Unit) {
+        cachedClipboardTextState = text
+        if (!isBrowserEnvironment) {
+            onComplete()
+            return
+        }
+        wasmWriteClipboardText(text) {
+            onComplete()
+        }
+    }
 }
 
 @JsFun("() => typeof document !== 'undefined' && document.hidden === true")
@@ -2682,3 +2890,239 @@ private external fun wasmIsDocumentHidden(): Boolean
     "return () => { try { document.removeEventListener('visibilitychange', fn); } catch (_e) {} }; " +
     "}")
 private external fun wasmObserveDocumentVisibility(onChanged: (Boolean) -> Unit): () -> Unit
+
+@JsFun("() => { try { return typeof navigator !== 'undefined' && !!navigator.permissions && typeof navigator.permissions.query === 'function'; } catch (_e) { return false; } }")
+private external fun wasmHasNavigatorPermissionsApi(): Boolean
+
+@JsFun("(name, callback) => { " +
+    "try { " +
+    "  navigator.permissions.query({ name: name }).then((status) => { " +
+    "    const state = (status && typeof status.state === 'string') ? status.state : ''; " +
+    "    callback(state); " +
+    "    if (status) { status.onchange = () => callback(typeof status.state === 'string' ? status.state : ''); } " +
+    "  }).catch(() => { callback(''); }); " +
+    "} catch (_e) { callback(''); } " +
+    "}")
+private external fun wasmQueryNavigatorPermission(name: String, callback: (String) -> Unit)
+
+@JsFun("(wantVideo, wantAudio, callback) => { " +
+    "try { " +
+    "  const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null; " +
+    "  if (!md || typeof md.getUserMedia !== 'function') { callback(''); return; } " +
+    "  md.getUserMedia({ video: wantVideo, audio: wantAudio }).then((stream) => { " +
+    "    if (stream && typeof stream.getTracks === 'function') { " +
+    "      const tracks = stream.getTracks(); " +
+    "      for (let i = 0; i < tracks.length; i++) { if (tracks[i] && typeof tracks[i].stop === 'function') tracks[i].stop(); } " +
+    "    } " +
+    "    callback('granted'); " +
+    "  }).catch((err) => { " +
+    "    const n = (err && err.name) ? String(err.name) : ''; " +
+    "    if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError') callback('denied'); " +
+    "    else callback(''); " +
+    "  }); " +
+    "} catch (_e) { callback(''); } " +
+    "}")
+private external fun wasmRequestMediaDevicePermission(wantVideo: Boolean, wantAudio: Boolean, callback: (String) -> Unit)
+
+@JsFun("(callback) => { " +
+    "try { " +
+    "  const geo = typeof navigator !== 'undefined' ? navigator.geolocation : null; " +
+    "  if (!geo || typeof geo.getCurrentPosition !== 'function') { callback(''); return; } " +
+    "  geo.getCurrentPosition(() => callback('granted'), (err) => { " +
+    "    if (err && err.code === 1) callback('denied'); else callback('prompt'); " +
+    "  }); " +
+    "} catch (_e) { callback(''); } " +
+    "}")
+private external fun wasmRequestGeolocationPermission(callback: (String) -> Unit)
+
+@JsFun("() => { try { return typeof window !== 'undefined' && typeof window.Notification === 'function'; } catch (_e) { return false; } }")
+private external fun wasmIsBrowserNotificationSupported(): Boolean
+
+@JsFun("() => { try { return (typeof window !== 'undefined' && window.Notification && typeof window.Notification.permission === 'string') ? window.Notification.permission : 'default'; } catch (_e) { return 'unsupported'; } }")
+private external fun wasmGetBrowserNotificationPermission(): String
+
+@JsFun("(callback) => { " +
+    "try { " +
+    "  const res = window.Notification.requestPermission((legacyPerm) => { " +
+    "    callback(typeof legacyPerm === 'string' ? legacyPerm : 'default'); " +
+    "  }); " +
+    "  if (res && typeof res.then === 'function') { " +
+    "    res.then((perm) => callback(typeof perm === 'string' ? perm : 'default')).catch(() => callback('denied')); " +
+    "  } " +
+    "} catch (_e) { callback('denied'); } " +
+    "}")
+private external fun wasmRequestBrowserNotificationPermission(callback: (String) -> Unit)
+
+@JsFun("(title, body, iconUrl, tag, requireInteraction, onClicked, onClosed) => { " +
+    "try { " +
+    "  const g = typeof globalThis !== 'undefined' ? globalThis : window; " +
+    "  if (!g.__genericUiNotifications) g.__genericUiNotifications = new Map(); " +
+    "  const nextId = ((g.__genericUiNextNotifId || 0) + 1) | 0; " +
+    "  const handleId = nextId > 0 ? nextId : 1; " +
+    "  g.__genericUiNextNotifId = handleId; " +
+    "  const opts = { body: body, tag: tag, requireInteraction: requireInteraction }; " +
+    "  if (iconUrl) opts.icon = iconUrl; " +
+    "  const n = new window.Notification(title, opts); " +
+    "  n.onclick = () => { try { if (typeof window.focus === 'function') window.focus(); } catch (_e) {} onClicked(); }; " +
+    "  n.onclose = () => { g.__genericUiNotifications.delete(handleId); onClosed(); }; " +
+    "  g.__genericUiNotifications.set(handleId, n); " +
+    "  return handleId; " +
+    "} catch (_e) { return -1; } " +
+    "}")
+private external fun wasmOpenBrowserNotification(
+    title: String,
+    body: String,
+    iconUrl: String,
+    tag: String,
+    requireInteraction: Boolean,
+    onClicked: () -> Unit,
+    onClosed: () -> Unit
+): Int
+
+@JsFun("(handleId) => { " +
+    "try { " +
+    "  const g = typeof globalThis !== 'undefined' ? globalThis : window; " +
+    "  const map = g.__genericUiNotifications; " +
+    "  if (!map) return false; " +
+    "  const n = map.get(handleId); " +
+    "  map.delete(handleId); " +
+    "  if (n && typeof n.close === 'function') { n.close(); return true; } " +
+    "  return false; " +
+    "} catch (_e) { return false; } " +
+    "}")
+private external fun wasmCloseBrowserNotification(handleId: Int): Boolean
+
+@JsFun("(dlg) => { " +
+    "try { " +
+    "  if (!dlg.parentNode && document.body) document.body.appendChild(dlg); " +
+    "  if (typeof dlg.showModal === 'function' && !dlg.open) { try { dlg.showModal(); } catch (_e) {} } " +
+    "} catch (_e) {} " +
+    "}")
+private external fun wasmPresentNativeDialog(dlg: JsAny)
+
+@JsFun("(dlg) => { " +
+    "try { " +
+    "  if (typeof dlg.close === 'function' && dlg.open) { try { dlg.close(); } catch (_e) {} } " +
+    "  if (dlg.parentNode) dlg.parentNode.removeChild(dlg); " +
+    "} catch (_e) {} " +
+    "}")
+private external fun wasmDismissNativeDialog(dlg: JsAny)
+
+@JsFun("() => { try { return typeof navigator !== 'undefined' && (typeof navigator.setAppBadge === 'function' || typeof navigator.clearAppBadge === 'function'); } catch (_e) { return false; } }")
+private external fun wasmIsAppBadgeSupported(): Boolean
+
+@JsFun("(hasBadge, badgeCount) => { " +
+    "try { " +
+    "  if (typeof navigator === 'undefined') return false; " +
+    "  if (!hasBadge) { " +
+    "    if (typeof navigator.clearAppBadge === 'function') { " +
+    "      const res = navigator.clearAppBadge(); " +
+    "      if (res && typeof res.catch === 'function') res.catch(() => {}); " +
+    "      return true; " +
+    "    } " +
+    "    if (typeof navigator.setAppBadge === 'function') { " +
+    "      const res = navigator.setAppBadge(0); " +
+    "      if (res && typeof res.catch === 'function') res.catch(() => {}); " +
+    "      return true; " +
+    "    } " +
+    "    return false; " +
+    "  } " +
+    "  if (typeof navigator.setAppBadge !== 'function') return false; " +
+    "  const res = badgeCount >= 0 ? navigator.setAppBadge(badgeCount) : navigator.setAppBadge(); " +
+    "  if (res && typeof res.catch === 'function') res.catch(() => {}); " +
+    "  return true; " +
+    "} catch (_e) { return false; } " +
+    "}")
+private external fun wasmSetAppBadge(hasBadge: Boolean, badgeCount: Int): Boolean
+
+@JsFun("() => { try { return typeof navigator !== 'undefined' && !!navigator.wakeLock && typeof navigator.wakeLock.request === 'function'; } catch (_e) { return false; } }")
+private external fun wasmHasNavigatorWakeLockApi(): Boolean
+
+@JsFun("(want) => { " +
+    "if (typeof window === 'undefined' || typeof navigator === 'undefined') return; " +
+    "try { " +
+    "  const win = window; " +
+    "  win.__genericUiWakeLockDesired = !!want; " +
+    "  const acquireWakeSentinel = () => { " +
+    "    if (!win.__genericUiWakeLockDesired) return; " +
+    "    if (win.__genericUiWakeSentinel && !win.__genericUiWakeSentinel.released) return; " +
+    "    if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') return; " +
+    "    const wl = navigator.wakeLock; " +
+    "    if (!wl || typeof wl.request !== 'function') return; " +
+    "    try { " +
+    "      const p = wl.request('screen'); " +
+    "      if (p && typeof p.then === 'function') { " +
+    "        p.then((sentinel) => { " +
+    "          if (!win.__genericUiWakeLockDesired) { " +
+    "            try { sentinel.release(); } catch (_e) {} " +
+    "            return; " +
+    "          } " +
+    "          win.__genericUiWakeSentinel = sentinel; " +
+    "          if (sentinel && typeof sentinel.addEventListener === 'function') { " +
+    "            sentinel.addEventListener('release', () => { " +
+    "              if (win.__genericUiWakeSentinel === sentinel) win.__genericUiWakeSentinel = null; " +
+    "            }); " +
+    "          } " +
+    "        }).catch((_err) => {}); " +
+    "      } " +
+    "    } catch (_err) {} " +
+    "  }; " +
+    "  if (!win.__genericUiWakeLockVisInstalled && typeof document !== 'undefined' && typeof document.addEventListener === 'function') { " +
+    "    win.__genericUiWakeLockVisInstalled = true; " +
+    "    document.addEventListener('visibilitychange', () => { " +
+    "      if (win.__genericUiWakeLockDesired && document.visibilityState === 'visible') { " +
+    "        acquireWakeSentinel(); " +
+    "      } " +
+    "    }); " +
+    "  } " +
+    "  if (want) { " +
+    "    acquireWakeSentinel(); " +
+    "  } else { " +
+    "    const active = win.__genericUiWakeSentinel; " +
+    "    win.__genericUiWakeSentinel = null; " +
+    "    if (active && typeof active.release === 'function') { " +
+    "      try { active.release(); } catch (_e) {} " +
+    "    } " +
+    "  } " +
+    "} catch (_e) {} }")
+private external fun wasmSetScreenWakeLock(want: Boolean)
+
+@JsFun("() => { try { return typeof navigator !== 'undefined' && !!navigator.clipboard; } catch (_e) { return false; } }")
+private external fun wasmHasNavigatorClipboardApi(): Boolean
+
+@JsFun("(callback) => { " +
+    "try { " +
+    "  const nav = typeof navigator !== 'undefined' ? navigator : null; " +
+    "  if (!nav || !nav.clipboard || typeof nav.clipboard.readText !== 'function') { callback(false, ''); return; } " +
+    "  nav.clipboard.readText().then((txt) => { " +
+    "    callback(true, typeof txt === 'string' ? txt : ''); " +
+    "  }).catch(() => { callback(false, ''); }); " +
+    "} catch (_e) { callback(false, ''); } " +
+    "}")
+private external fun wasmReadClipboardText(callback: (Boolean, String) -> Unit)
+
+@JsFun("(text, onDone) => { " +
+    "try { " +
+    "  const nav = typeof navigator !== 'undefined' ? navigator : null; " +
+    "  if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') { " +
+    "    const p = nav.clipboard.writeText(text); " +
+    "    if (p && typeof p.then === 'function') { " +
+    "      p.then(() => { onDone(); }).catch(() => { onDone(); }); " +
+    "      return; " +
+    "    } " +
+    "  } " +
+    "  if (typeof document !== 'undefined' && typeof document.createElement === 'function' && document.body) { " +
+    "    const ta = document.createElement('textarea'); " +
+    "    ta.value = text; " +
+    "    ta.setAttribute('readonly', ''); " +
+    "    ta.style.position = 'fixed'; " +
+    "    ta.style.opacity = '0'; " +
+    "    document.body.appendChild(ta); " +
+    "    ta.select(); " +
+    "    try { document.execCommand('copy'); } catch (_e) {} " +
+    "    if (ta.parentNode) ta.parentNode.removeChild(ta); " +
+    "  } " +
+    "  onDone(); " +
+    "} catch (_e) { onDone(); } " +
+    "}")
+private external fun wasmWriteClipboardText(text: String, onDone: () -> Unit)

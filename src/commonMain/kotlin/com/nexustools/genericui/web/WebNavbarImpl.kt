@@ -2,6 +2,9 @@ package com.nexustools.genericui.web
 
 import com.nexustools.genericui.core.NativeImpl
 import com.nexustools.genericui.nativeimpl.navigation.NavbarNativeImpl
+import com.nexustools.genericui.res.Resources
+import com.nexustools.genericui.resources.ResourceID
+import com.nexustools.genericui.resources.ResourceType
 
 /**
  * Web implementation of [NavbarNativeImpl] rendered as a Bootstrap 5 `<genericui:navbar class="navbar navbar-expand">`.
@@ -12,6 +15,7 @@ class WebNavbarImpl :
 
     private var brandTitleText: String = ""
     private var brandIconSpec: String? = null
+    private var brandIconResId: ResourceID? = null
     private var showBrandOverride: Boolean? = null
 
     val containerFluid = WebDomElement("div").apply {
@@ -46,13 +50,7 @@ class WebNavbarImpl :
 
     private fun syncBrandDomVisibility() {
         val visible = isBrandVisible()
-        val resolvedIcon = brandIconSpec?.takeIf { it.isNotBlank() }?.trim()?.let { raw ->
-            if (raw.startsWith("res://", ignoreCase = true)) {
-                WebBrowserDomBridge.getPreloadedResourceDataUrl(raw) ?: raw
-            } else {
-                raw
-            }
-        }
+        val resolvedIcon = resolveBrandIconUrl()
         if (visible && !resolvedIcon.isNullOrBlank()) {
             brandIconElement.setAttribute("src", resolvedIcon)
             brandIconElement.classList.remove("d-none")
@@ -68,6 +66,26 @@ class WebNavbarImpl :
         }
     }
 
+    private fun resolveBrandIconUrl(): String? {
+        brandIconResId?.let { resId ->
+            val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+            if (resolved.isNotEmpty()) return resolved
+        }
+        val raw = brandIconSpec?.takeIf { it.isNotBlank() }?.trim() ?: return null
+        if (raw.startsWith("res://", ignoreCase = true)) {
+            Resources.activeTable.findResourceId(raw)?.let { resId ->
+                val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+                if (resolved.isNotEmpty()) return resolved
+            }
+            return WebBrowserDomBridge.getPreloadedImageUrl(raw)
+                ?: WebBrowserDomBridge.getPreloadedResourceUrl(raw)
+                ?: WebBrowserDomBridge.getPreloadedResourceDataUrl(raw)
+        }
+        return WebBrowserDomBridge.getPreloadedImageUrl(raw)
+            ?: WebBrowserDomBridge.getPreloadedResourceUrl(raw)
+            ?: raw
+    }
+
     override fun setBrandTitle(title: String) {
         brandTitleText = title
         nativeWidget.setAttribute("data-brand-title", title)
@@ -76,7 +94,23 @@ class WebNavbarImpl :
 
     override fun getBrandTitle(): String = brandTitleText
 
+    override fun setBrandIconResource(resId: ResourceID?) {
+        brandIconResId = resId
+        val pathSpec = resId?.canonicalRelativePath?.takeIf { it.isNotBlank() }
+            ?: resId?.name?.takeIf { it.isNotBlank() }
+        brandIconSpec = pathSpec
+        if (pathSpec != null) {
+            nativeWidget.setAttribute("data-brand-icon", pathSpec)
+        } else {
+            nativeWidget.removeAttribute("data-brand-icon")
+        }
+        syncBrandDomVisibility()
+    }
+
     override fun setBrandIcon(icon: String?) {
+        if (icon != brandIconResId?.canonicalRelativePath) {
+            brandIconResId = null
+        }
         brandIconSpec = icon
         if (icon != null) {
             nativeWidget.setAttribute("data-brand-icon", icon)

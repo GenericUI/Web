@@ -111,6 +111,7 @@ actual object WebPrintIframeBridge {
         marginMm: Float,
         styleSheetHrefs: List<String>?
     ) {
+        WebDomElement.anyIframeCreated = true
         val css = buildIframeStylesheet(pageSize, orientation, marginMm)
         iframeElement.setAttribute("data-iframe-css", css)
         val effectiveHrefs = styleSheetHrefs ?: parseBookStyleSheetHrefs(iframeElement)
@@ -123,7 +124,7 @@ actual object WebPrintIframeBridge {
     }
 
     actual fun syncMountedSubtreeIframes(rootElement: WebDomElement) {
-        if (!WebBrowserDomBridge.isBrowserEnvironment) return
+        if (!WebDomElement.anyIframeCreated || !WebBrowserDomBridge.isBrowserEnvironment) return
         if (rootElement.tagName.equals("iframe", ignoreCase = true) &&
             (rootElement.hasClass("book-container") || rootElement.getAttribute("data-iframe-css") != null)
         ) {

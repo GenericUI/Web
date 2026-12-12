@@ -82,34 +82,31 @@ class WebNativeFactory(
     override val supportsDirectorySelection: Boolean = false
     override val supportsDirectFileSystemAccess: Boolean = false
     override val providesNativeNavigationChrome: Boolean = true
-    override val isWebSplashSupported: Boolean = true
+    override val supportsScreenWakeLock: Boolean = true
+    override val supportsClipboardService: Boolean = true
+    override val isSplashScreenSupported: Boolean = true
 
-    override fun setWebSplashStatus(statusText: String, type: BootstrapType) {
-        WebBrowserDomBridge.setWebSplashStatus(statusText, type)
+    override fun setSplashScreenStatus(statusText: String, type: BootstrapType) {
+        WebBrowserDomBridge.setSplashScreenStatus(statusText, type)
     }
 
-    override fun setWebSplashProgress(progressPercent: Int, type: BootstrapType) {
-        WebBrowserDomBridge.setWebSplashProgress(progressPercent, type)
+    override fun setSplashScreenProgress(progressPercent: Int, type: BootstrapType) {
+        WebBrowserDomBridge.setSplashScreenProgress(progressPercent, type)
     }
 
-    override fun setWebSplashError(message: String, stackTrace: String?, title: String) {
-        WebBrowserDomBridge.setWebSplashError(message, stackTrace, title)
+    override fun setSplashScreenError(message: String, stackTrace: String?, title: String) {
+        WebBrowserDomBridge.setSplashScreenError(message, stackTrace, title)
     }
 
-    override fun finishWebSplash() {
-        WebBrowserDomBridge.finishWebSplash(templateEngine.splashConfig.fadeDurationMs)
+    override fun finishSplashScreen() {
+        WebBrowserDomBridge.finishSplashScreen(templateEngine.splashConfig.fadeDurationMs)
     }
 
     init {
         ImageLoader.activeNativeCodec = WebBrowserImageCodecImpl()
         FragmentHistoryBridge.factory = { WebFragmentHistoryBridge() }
         WebApplicationImpl.installSystemThemeHooks()
-        WebBrowserDomBridge.registerPreloadedResource(
-            key = com.nexustools.genericui.res.Resources.LOADING_IMAGE.toResourceUri(),
-            mimeType = "image/svg+xml",
-            bytes = com.nexustools.genericui.res.Resources.DEFAULT_LOADING_SVG.encodeToByteArray(),
-            text = com.nexustools.genericui.res.Resources.DEFAULT_LOADING_SVG
-        )
+        WebResourceResolverImpl.ensureBuiltinsRegistered()
     }
 
     // Shell & Window
@@ -184,7 +181,10 @@ class WebNativeFactory(
     override fun createAnimationScheduler(): AnimationNativeImpl = WebAnimationNativeImpl()
     override fun createPermissionManager(): PermissionManagerNativeImpl = WebPermissionManagerImpl()
     override fun createSystemTray(): SystemTrayNativeImpl = WebSystemTrayImpl()
-    override fun createNotificationManager(): NotificationManagerNativeImpl = WebNotificationManagerImpl()
+    override fun createScreenWakeLock(): com.nexustools.genericui.nativeimpl.system.ScreenWakeLockNativeImpl =
+        WebScreenWakeLockNativeImpl()
+    override fun createClipboardService(): com.nexustools.genericui.system.ClipboardService =
+        WebClipboardService()
     override fun createNetworkMonitor(): NetworkMonitorNativeImpl = WebNetworkMonitorImpl()
     override fun createPreferenceStore(appName: String): PreferenceStoreNativeImpl = WebPreferenceStoreImpl(appName)
     override fun createConfigDirectory(appName: String, subdirectory: String): UserDirectoryNativeImpl =

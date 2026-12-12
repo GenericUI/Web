@@ -4,9 +4,12 @@ import com.nexustools.genericui.enums.bootstrap.BootstrapType
 import com.nexustools.genericui.enums.ui.ThemeMode
 import com.nexustools.genericui.nativeimpl.shell.ApplicationNativeImpl
 import com.nexustools.genericui.res.Resources
+import com.nexustools.genericui.style.color.RgbaColor
 import com.nexustools.genericui.style.css.PrecompiledStyleSheet
+import com.nexustools.genericui.style.css.StyleSheetRegistry
 import com.nexustools.genericui.style.theme.SystemThemeDetector
 import com.nexustools.genericui.style.theme.ThemeConfig
+import com.nexustools.genericui.style.theme.ThemeStyleSheetRegistry
 
 /**
  * Web implementation of [ApplicationNativeImpl] managing the root `<genericui:app>` DOM container,
@@ -84,6 +87,7 @@ class WebApplicationImpl(
         appliedBootstrapTheme = bsTheme
         nativeApplication.removeAttribute("id")
         nativeApplication.removeAttribute("data-bs-theme")
+        syncApplicationThemeClasses(nativeApplication, bsTheme)
         WebBrowserDomBridge.syncBootstrapTheme(bsTheme)
         WebBrowserDomBridge.setDocumentTheme(bsTheme)
         if (themeConfig.hasColorOverrides) {
@@ -153,16 +157,34 @@ class WebApplicationImpl(
         themeColor = clean
         templateEngine.themeColor = clean
         nativeApplication.setStyle("--genericui-theme-color", clean)
+        val resolved = SystemThemeDetector.resolveTheme(themeMode)
+        val hasModeSpecificColors = !themeConfig.lightColors.isEmpty || !themeConfig.darkColors.isEmpty
         if (clean != null) {
             nativeApplication.setAttribute("data-genericui-theme-color", clean)
-            themeConfig = themeConfig.withPrimaryAccentColor(clean)
+            if (hasModeSpecificColors) {
+                val parsed = RgbaColor.fromCss(clean) ?: RgbaColor.fromHex(clean)
+                themeConfig = if (resolved == ThemeMode.DARK) {
+                    themeConfig.copy(darkColors = themeConfig.darkColors.copy(primary = parsed, accent = parsed))
+                } else {
+                    themeConfig.copy(lightColors = themeConfig.lightColors.copy(primary = parsed, accent = parsed))
+                }
+            } else {
+                themeConfig = themeConfig.withPrimaryAccentColor(clean)
+            }
         } else {
             nativeApplication.removeAttribute("data-genericui-theme-color")
-            themeConfig = themeConfig.copy(
-                colors = themeConfig.colors.copy(primary = null, accent = null)
-            )
+            themeConfig = if (hasModeSpecificColors) {
+                if (resolved == ThemeMode.DARK) {
+                    themeConfig.copy(darkColors = themeConfig.darkColors.copy(primary = null, accent = null))
+                } else {
+                    themeConfig.copy(lightColors = themeConfig.lightColors.copy(primary = null, accent = null))
+                }
+            } else {
+                themeConfig.copy(
+                    colors = themeConfig.colors.copy(primary = null, accent = null)
+                )
+            }
         }
-        val resolved = SystemThemeDetector.resolveTheme(themeMode)
         WebStyleSheetManager.applyThemeConfigOverrides(nativeApplication, themeConfig, resolved)
     }
 
@@ -171,19 +193,30 @@ class WebApplicationImpl(
     override fun setThemeConfig(config: ThemeConfig) {
         themeConfig = config
         themeMode = config.mode
-        val primaryColor = config.colors.primary ?: config.colors.accent
+        val resolved = SystemThemeDetector.resolveTheme(themeMode)
+        val effective = config.resolveEffectiveColors(resolved == ThemeMode.DARK)
+        val primaryColor = effective.primary ?: effective.accent
         if (primaryColor != null) {
-            val hex = primaryColor.toHex(includeAlpha = false)
+            val existingParsed = themeColor?.let { RgbaColor.fromCss(it) ?: RgbaColor.fromHex(it) }
+            val hex = if (existingParsed != null && existingParsed == primaryColor) {
+                themeColor!!
+            } else {
+                primaryColor.toHex(includeAlpha = false)
+            }
             themeColor = hex
             templateEngine.themeColor = hex
             nativeApplication.setStyle("--genericui-theme-color", hex)
             nativeApplication.setAttribute("data-genericui-theme-color", hex)
+        } else {
+            themeColor = null
+            templateEngine.themeColor = null
+            nativeApplication.setStyle("--genericui-theme-color", null)
+            nativeApplication.removeAttribute("data-genericui-theme-color")
         }
         if (!config.styleSheet.isNullOrBlank()) {
             WebStyleSheetManager.addStyleSheet(config.styleSheet!!, nativeApplication)
         }
         applyThemeNative(themeMode)
-        val resolved = SystemThemeDetector.resolveTheme(themeMode)
         WebStyleSheetManager.applyThemeConfigOverrides(nativeApplication, themeConfig, resolved)
     }
 
@@ -202,7 +235,7 @@ class WebApplicationImpl(
         if (WebBrowserDomBridge.isBrowserEnvironment) {
             WebBrowserDomBridge.bindApplicationRoot(nativeApplication)
         }
-        WebBrowserDomBridge.setWebSplashStatus(WebSplashConfig.STATUS_LOADING_APPLICATION, BootstrapType.NONE)
+        WebBrowserDomBridge.setSplashScreenStatus(WebSplashConfig.STATUS_LOADING_APPLICATION, BootstrapType.NONE)
         onStarted()
     }
 
@@ -221,6 +254,18 @@ class WebApplicationImpl(
         var activeApplication: WebApplicationImpl? = null
             internal set
         private var browserThemeListenerInstalled: Boolean = false
+        private var isMountingRegisteredSheets: Boolean = false
+
+        internal fun syncActiveRegisteredStyleSheets() {
+            if (isMountingRegisteredSheets) return
+            val root = activeApplication?.nativeApplication ?: return
+            isMountingRegisteredSheets = true
+            try {
+                WebStyleSheetManager.mountRegisteredModuleAndThemeStyleSheets(root)
+            } finally {
+                isMountingRegisteredSheets = false
+            }
+        }
 
         internal fun installSystemThemeHooks() {
             if (WebBrowserDomBridge.isBrowserEnvironment && !browserThemeListenerInstalled) {
@@ -253,6 +298,7 @@ class WebApplicationImpl(
                     app.themeMode = configured
                     app.themeConfig = app.themeConfig.withMode(configured)
                     app.appliedBootstrapTheme = bsTheme
+                    syncApplicationThemeClasses(app.nativeApplication, bsTheme)
                     if (app.themeConfig.hasColorOverrides) {
                         WebStyleSheetManager.applyThemeConfigOverrides(app.nativeApplication, app.themeConfig, resolved)
                     }
@@ -266,6 +312,7 @@ class WebApplicationImpl(
                     app.themeConfig = config
                     app.themeMode = config.mode
                     app.appliedBootstrapTheme = bsTheme
+                    syncApplicationThemeClasses(app.nativeApplication, bsTheme)
                 }
                 WebBrowserDomBridge.syncBootstrapTheme(bsTheme)
                 WebBrowserDomBridge.setDocumentTheme(bsTheme)
@@ -279,6 +326,16 @@ class WebApplicationImpl(
                 val root = activeApplication?.nativeApplication
                 WebStyleSheetManager.syncApplicationStyleSheets(app, root)
             }
+            StyleSheetRegistry.onStyleSheetRegistered = { _ ->
+                syncActiveRegisteredStyleSheets()
+            }
+            ThemeStyleSheetRegistry.onBackendThemeStyleSheetsChanged = {
+                syncActiveRegisteredStyleSheets()
+            }
+        }
+
+        private fun syncApplicationThemeClasses(root: WebDomElement, bsTheme: String) {
+            root.setEnumClasses(listOf(if (bsTheme == "light") "bs-theme-light" else "bs-theme-dark"))
         }
     }
 }

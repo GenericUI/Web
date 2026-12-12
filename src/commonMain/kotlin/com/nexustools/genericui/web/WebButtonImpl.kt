@@ -2,21 +2,26 @@ package com.nexustools.genericui.web
 
 import com.nexustools.genericui.nativeimpl.action.ButtonNativeImpl
 import com.nexustools.genericui.res.Resources
+import com.nexustools.genericui.resources.ResourceID
+import com.nexustools.genericui.resources.ResourceType
 
 /**
  * Web implementation of [ButtonNativeImpl] rendered as `<button type="button" class="btn ...">` per the Bootstrap `.btn` standard.
  *
- * Supports theme-tinted SVG icons (`currentColor`) resolved from `res://drawable/<name>` ([Resources.getDrawable]),
- * inline `<svg...>` markup, or image URLs, alongside optional button text.
+ * Supports theme-tinted SVG icons (`currentColor`) resolved via `mask-image` from [ResourceID] / URL assets,
+ * inline `<svg...>` markup, or color `<img>` icons, alongside optional button text.
  */
 open class WebButtonImpl(
     classPrefix: String = "btn"
 ) : WebBaseNativeImpl("button", classPrefix), ButtonNativeImpl<WebDomElement> {
     protected var textValue: String = ""
     protected var iconName: String? = null
+    protected var iconResId: ResourceID? = null
+    protected var tintImageToThemeState: Boolean = true
 
     init {
         nativeWidget.setAttribute("type", "button")
+        nativeWidget.setAttribute("data-tint-theme", "true")
     }
 
     override fun setText(text: String) {
@@ -26,7 +31,23 @@ open class WebButtonImpl(
 
     override fun getText(): String = textValue
 
+    override fun setIconResource(resId: ResourceID?) {
+        iconResId = resId
+        val pathSpec = resId?.canonicalRelativePath?.takeIf { it.isNotBlank() }
+            ?: resId?.name?.takeIf { it.isNotBlank() }
+        iconName = pathSpec
+        if (pathSpec != null) {
+            nativeWidget.setAttribute("data-icon", pathSpec)
+        } else {
+            nativeWidget.removeAttribute("data-icon")
+        }
+        syncButtonContent()
+    }
+
     override fun setIcon(icon: String?) {
+        if (icon != iconResId?.canonicalRelativePath) {
+            iconResId = null
+        }
         iconName = icon
         if (icon != null) {
             nativeWidget.setAttribute("data-icon", icon)
@@ -36,11 +57,17 @@ open class WebButtonImpl(
         syncButtonContent()
     }
 
+    override fun setTintImageToTheme(tintToTheme: Boolean) {
+        tintImageToThemeState = tintToTheme
+        nativeWidget.setAttribute("data-tint-theme", tintToTheme.toString())
+        syncButtonContent()
+    }
+
     override fun getIcon(): String? = iconName
 
     protected open fun syncButtonContent() {
         val rawIcon = iconName?.trim().orEmpty()
-        if (rawIcon.isEmpty()) {
+        if (rawIcon.isEmpty() && iconResId == null) {
             nativeWidget.innerHTML = ""
             nativeWidget.textContent = textValue
             return
@@ -49,53 +76,92 @@ open class WebButtonImpl(
         // Keep textContent in sync for headless unit tests before setting innerHTML for browser rendering
         nativeWidget.textContent = textValue
 
-        val svgMarkup = resolveIconSvgMarkup(rawIcon)
         val escapedText = escapeHtml(textValue)
-        if (svgMarkup != null) {
+        if (rawIcon.startsWith("<svg", ignoreCase = true)) {
+            val svgMarkup = normalizeThemeTintedSvg(rawIcon)
             nativeWidget.innerHTML = if (escapedText.isNotEmpty()) {
                 "$svgMarkup<span class=\"genericui-btn-label\" style=\"margin-left:0.35rem;\">$escapedText</span>"
             } else {
                 svgMarkup
             }
-        } else if (
-            rawIcon.startsWith("data:image/", ignoreCase = true) ||
-            rawIcon.startsWith("http://", ignoreCase = true) ||
-            rawIcon.startsWith("https://", ignoreCase = true) ||
-            rawIcon.startsWith("/") ||
-            rawIcon.endsWith(".svg", ignoreCase = true) ||
-            rawIcon.endsWith(".png", ignoreCase = true)
-        ) {
-            val imgHtml = "<img class=\"genericui-btn-icon-img\" src=\"${escapeHtml(rawIcon)}\" alt=\"\" style=\"width:1.15em;height:1.15em;vertical-align:middle;object-fit:contain;pointer-events:none;\" />"
+            return
+        }
+
+        val resolvedIcon = resolveIconUrl(rawIcon)
+        if (resolvedIcon != null) {
+            val iconHtml = buildIconHtml(resolvedIcon)
             nativeWidget.innerHTML = if (escapedText.isNotEmpty()) {
-                "$imgHtml<span class=\"genericui-btn-label\" style=\"margin-left:0.35rem;\">$escapedText</span>"
+                "$iconHtml<span class=\"genericui-btn-label\" style=\"margin-left:0.35rem;\">$escapedText</span>"
             } else {
-                imgHtml
+                iconHtml
             }
-        } else {
-            nativeWidget.textContent = if (textValue.isNotEmpty()) textValue else rawIcon
+            return
+        }
+
+        nativeWidget.innerHTML = ""
+        nativeWidget.textContent = when {
+            textValue.isNotEmpty() -> textValue
+            rawIcon.startsWith("res://", ignoreCase = true) -> ""
+            else -> rawIcon
         }
     }
 
-    private fun resolveIconSvgMarkup(rawIcon: String): String? {
-        if (rawIcon.startsWith("<svg", ignoreCase = true)) {
-            return normalizeThemeTintedSvg(rawIcon)
+    private fun resolveIconUrl(rawIcon: String): String? {
+        iconResId?.let { resId ->
+            val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+            if (resolved.isNotEmpty()) return resolved
         }
-        val drawable = Resources.getDrawable(rawIcon)
-        if (drawable != null) {
-            val source = drawable.svgSource?.trim()
-            if (!source.isNullOrEmpty() && source.startsWith("<svg", ignoreCase = true)) {
-                return normalizeThemeTintedSvg(source)
+        if (rawIcon.isEmpty()) return null
+        if (rawIcon.startsWith("res://", ignoreCase = true)) {
+            Resources.activeTable.findResourceId(rawIcon)?.let { resId ->
+                val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+                if (resolved.isNotEmpty()) return resolved
             }
-            if (drawable.svgPathDataList.isNotEmpty()) {
-                val vbW = drawable.viewBoxWidth.toInt().coerceAtLeast(1)
-                val vbH = drawable.viewBoxHeight.toInt().coerceAtLeast(1)
-                val paths = drawable.svgPathDataList.joinToString("") { d ->
-                    "<path fill=\"currentColor\" d=\"${escapeHtml(d)}\"/>"
-                }
-                return "<svg class=\"genericui-btn-svg-icon\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $vbW $vbH\" width=\"18\" height=\"18\" fill=\"currentColor\" style=\"width:1.15em;height:1.15em;vertical-align:middle;pointer-events:none;flex-shrink:0;\">$paths</svg>"
-            }
+            return WebBrowserDomBridge.getPreloadedImageUrl(rawIcon)
+                ?: WebBrowserDomBridge.getPreloadedResourceUrl(rawIcon)
+                ?: WebBrowserDomBridge.getPreloadedResourceDataUrl(rawIcon)
+        }
+        val clean = rawIcon.substringBefore('?').substringBefore('#').lowercase()
+        val looksLikeUrlOrAsset = rawIcon.startsWith("data:image/", ignoreCase = true) ||
+            rawIcon.startsWith("blob:", ignoreCase = true) ||
+            rawIcon.startsWith("http://", ignoreCase = true) ||
+            rawIcon.startsWith("https://", ignoreCase = true) ||
+            rawIcon.startsWith("/") ||
+            rawIcon.startsWith("./") ||
+            rawIcon.startsWith("app/", ignoreCase = true) ||
+            rawIcon.startsWith("gui/", ignoreCase = true) ||
+            clean.endsWith(".svg") ||
+            clean.endsWith(".png") ||
+            clean.endsWith(".jpg") ||
+            clean.endsWith(".jpeg") ||
+            clean.endsWith(".webp") ||
+            clean.endsWith(".gif") ||
+            clean.endsWith(".ico") ||
+            clean.endsWith(".bmp")
+        if (looksLikeUrlOrAsset) {
+            return WebBrowserDomBridge.getPreloadedImageUrl(rawIcon)
+                ?: WebBrowserDomBridge.getPreloadedResourceUrl(rawIcon)
+                ?: rawIcon
+        }
+        Resources.activeTable.findResourceId(ResourceType.DRAWABLE, rawIcon)?.let { resId ->
+            val resolved = WebResourceResolverImpl.resolveResourceUrl(resId).trim()
+            if (resolved.isNotEmpty()) return resolved
         }
         return null
+    }
+
+    private fun buildIconHtml(iconUrl: String): String {
+        val cleanUrl = iconUrl.substringBefore('?').substringBefore('#').lowercase()
+        val drawableFormat = iconResId?.let { Resources.activeTable.getDrawable(it)?.format }?.lowercase()
+        val isSvg = cleanUrl.endsWith(".svg") ||
+            iconUrl.startsWith("data:image/svg+xml", ignoreCase = true) ||
+            drawableFormat == "svg"
+        return if (tintImageToThemeState && isSvg) {
+            val safeCssUrl = iconUrl.replace("'", "\\'")
+            "<span class=\"genericui-btn-icon genericui-icon-mask\" aria-hidden=\"true\" style=\"width:1.15em;height:1.15em;-webkit-mask-image:url('$safeCssUrl');mask-image:url('$safeCssUrl');\"></span>"
+        } else {
+            "<img class=\"genericui-btn-icon-img\" src=\"${escapeHtml(iconUrl)}\" alt=\"\" style=\"width:1.15em;height:1.15em;vertical-align:middle;object-fit:contain;pointer-events:none;\" />"
+        }
     }
 
     private fun normalizeThemeTintedSvg(rawSvg: String): String {

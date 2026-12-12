@@ -43,7 +43,9 @@ class WebBrowserImageCodecImpl : ImageCodecNativeImpl {
                 colorSpace = buf.colorSpace
             )
         }
-        val effectiveUri = source.uriOrPath ?: source.resId?.toResourceUri()
+        val effectiveUri = source.uriOrPath
+            ?: source.resId?.canonicalRelativePath?.takeIf { it.isNotBlank() }
+            ?: source.resId?.id?.toString()
         val bytes = resolveImmediateBytesWithoutCaching(source)
         if (bytes != null && bytes.isNotEmpty()) {
             val detected = ImageFormat.detectFromHeader(bytes)
@@ -71,6 +73,15 @@ class WebBrowserImageCodecImpl : ImageCodecNativeImpl {
                 }
             }
         } else if (WebBrowserDomBridge.isBrowserEnvironment) {
+            if (!effectiveUri.isNullOrBlank()) {
+                WebBrowserDomBridge.getPreloadedImageDimensions(effectiveUri)?.let { (w, h) ->
+                    return ImageMetadata(
+                        width = w,
+                        height = h,
+                        format = source.formatHint
+                    )
+                }
+            }
             WebBrowserDomBridge.decodePreloadedBrowserImage(
                 uriOrKey = effectiveUri,
                 encodedBytes = source.encodedBytes,
@@ -92,7 +103,9 @@ class WebBrowserImageCodecImpl : ImageCodecNativeImpl {
 
     override fun decode(source: ImageSource, options: ImageDecodeOptions): ImageBuffer? {
         source.memoryBuffer?.let { return it.copy() }
-        val effectiveUri = source.uriOrPath ?: source.resId?.toResourceUri()
+        val effectiveUri = source.uriOrPath
+            ?: source.resId?.canonicalRelativePath?.takeIf { it.isNotBlank() }
+            ?: source.resId?.id?.toString()
         if (WebBrowserDomBridge.isBrowserEnvironment) {
             WebBrowserDomBridge.decodePreloadedBrowserImage(
                 uriOrKey = effectiveUri,
@@ -254,42 +267,56 @@ class WebBrowserImageCodecImpl : ImageCodecNativeImpl {
         lastInvisibleImageElementRef = null
     }
 
+    private fun encodeImageBytesToDataUrl(bytes: ByteArray): String {
+        val fmt = ImageFormat.detectFromHeader(bytes)
+        val mime = when (fmt) {
+            ImageFormat.JPEG -> "image/jpeg"
+            ImageFormat.WEBP -> "image/webp"
+            ImageFormat.GIF -> "image/gif"
+            ImageFormat.SVG -> "image/svg+xml"
+            else -> "image/png"
+        }
+        return DataUrlCodec.encodeBytes(bytes, mime)
+    }
+
+    private fun readNodeStagedImageBytes(source: ImageSource, uri: String?): ByteArray? {
+        if (WebBrowserDomBridge.isBrowserEnvironment) return null
+        val candidates = linkedSetOf<String>()
+        source.resId?.canonicalRelativePath?.takeIf { it.isNotBlank() }?.let { candidates.add(it) }
+        source.resId?.relativePath?.takeIf { it.isNotBlank() }?.let { candidates.add(it) }
+        uri?.takeIf { it.isNotBlank() }?.let { candidates.add(it) }
+        for (candidate in candidates) {
+            val bytes = WebBrowserDomBridge.readNodeStagedResourceBytes(candidate)
+            if (bytes != null && bytes.isNotEmpty()) {
+                return bytes
+            }
+        }
+        return null
+    }
+
     private fun resolveSourceUrlForHtmlImage(source: ImageSource): String? {
         source.encodedBytes?.let { bytes ->
-            val fmt = ImageFormat.detectFromHeader(bytes)
-            val mime = when (fmt) {
-                ImageFormat.JPEG -> "image/jpeg"
-                ImageFormat.WEBP -> "image/webp"
-                ImageFormat.GIF -> "image/gif"
-                ImageFormat.SVG -> "image/svg+xml"
-                else -> "image/png"
-            }
-            return DataUrlCodec.encodeBytes(bytes, mime)
-        }
-        val uri = (source.uriOrPath ?: source.resId?.toResourceUri())?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        WebBrowserDomBridge.getPreloadedResourceDataUrl(uri)?.let { return it }
-        source.resId?.relativePath?.takeIf { it.isNotBlank() }?.let { rel ->
-            WebBrowserDomBridge.getPreloadedResourceDataUrl(rel)?.let { return it }
+            return encodeImageBytesToDataUrl(bytes)
         }
         source.resId?.let { id ->
-            com.nexustools.genericui.resources.ResourceResolver.getBytes(id)?.takeIf { it.isNotEmpty() }?.let { bytes ->
-                val fmt = ImageFormat.detectFromHeader(bytes)
-                val mime = when (fmt) {
-                    ImageFormat.JPEG -> "image/jpeg"
-                    ImageFormat.WEBP -> "image/webp"
-                    ImageFormat.GIF -> "image/gif"
-                    ImageFormat.SVG -> "image/svg+xml"
-                    else -> "image/png"
-                }
-                return DataUrlCodec.encodeBytes(bytes, mime)
-            }
+            val resolved = WebResourceResolverImpl.resolveResourceUrl(id)
+            if (resolved.isNotBlank()) return resolved
+        }
+        val uri = source.uriOrPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        WebBrowserDomBridge.getPreloadedImageUrl(uri)?.let { return it }
+        WebBrowserDomBridge.getPreloadedResourceUrl(uri)?.let { return it }
+        WebBrowserDomBridge.getPreloadedResourceDataUrl(uri)?.let { return it }
+        readNodeStagedImageBytes(source, uri)?.let { bytes ->
+            return encodeImageBytesToDataUrl(bytes)
         }
         return uri
     }
 
     private fun resolveImmediateBytesWithoutCaching(source: ImageSource): ByteArray? {
         source.encodedBytes?.let { return it }
-        val uri = (source.uriOrPath ?: source.resId?.toResourceUri())?.trim()?.takeIf { it.isNotEmpty() }
+        val uri = source.uriOrPath?.trim()?.takeIf { it.isNotEmpty() }
+            ?: source.resId?.canonicalRelativePath?.takeIf { it.isNotBlank() }
+            ?: source.resId?.id?.toString()
         if (uri != null) {
             if (DataUrlCodec.isDataUrl(uri)) {
                 return DataUrlCodec.decodeBytes(uri)
@@ -299,6 +326,7 @@ class WebBrowserImageCodecImpl : ImageCodecNativeImpl {
         source.resId?.relativePath?.takeIf { it.isNotBlank() }?.let { rel ->
             WebBrowserDomBridge.getPreloadedResourceBytes(rel)?.let { return it }
         }
+        readNodeStagedImageBytes(source, uri)?.let { return it }
         source.resId?.let { id ->
             com.nexustools.genericui.resources.ResourceResolver.getBytes(id)?.takeIf { it.isNotEmpty() }?.let { return it }
         }

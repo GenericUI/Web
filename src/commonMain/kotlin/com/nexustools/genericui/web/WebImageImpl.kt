@@ -10,6 +10,8 @@ import com.nexustools.genericui.image.ImageSource
 import com.nexustools.genericui.image.codec.LibPngCodec
 import com.nexustools.genericui.nativeimpl.content.ImageNativeImpl
 import com.nexustools.genericui.res.DataUrlCodec
+import com.nexustools.genericui.res.Resources
+import com.nexustools.genericui.resources.ResourceID
 import com.nexustools.genericui.style.color.ImageTintMode
 import com.nexustools.genericui.style.color.RgbaColor
 import com.nexustools.genericui.style.css.CssFilter
@@ -25,7 +27,9 @@ import kotlinx.coroutines.Job
  */
 class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
     private var sourceUrl: String? = null
+    private var sourceResId: ResourceID? = null
     private var placeholderUrl: String? = ImageLoader.DEFAULT_PLACEHOLDER_URI
+    private var placeholderResId: ResourceID? = null
     private var objectFit: ObjectFit = ObjectFit.CONTAIN
     private var antialiasing: Boolean = true
     private var loadingState: Boolean = false
@@ -56,7 +60,20 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
         }
     }
 
+    override fun setSourceResource(resId: ResourceID?) {
+        sourceResId = resId
+        if (resId == null) {
+            setSourceUrl(null)
+            return
+        }
+        WebResourceResolverImpl.ensureBuiltinsRegistered()
+        val resolved = WebResourceResolverImpl.resolveResourceUrl(resId)
+        val rawKey = resId.canonicalRelativePath.ifBlank { resId.id.toString() }
+        applyResolvedSourceUrl(resolved, rawKey)
+    }
+
     override fun setSourceUrl(url: String?) {
+        sourceResId = null
         val trimmed = url?.trim().orEmpty()
         if (trimmed.startsWith("memory://", ignoreCase = true)) {
             ImageLoader.resolveMemoryBuffer(trimmed)?.let {
@@ -65,11 +82,15 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
             }
         }
 
+        val resolved = resolveResourceUrl(url)
+        applyResolvedSourceUrl(resolved, trimmed.takeIf { it.isNotBlank() })
+    }
+
+    private fun applyResolvedSourceUrl(resolved: String?, rawKey: String?) {
         activeLoadJob?.cancel()
         activeLoadJob = null
         retainedBuffer = null
 
-        val resolved = resolveResourceUrl(url)
         sourceUrl = resolved
         val gen = ++activeLoadGeneration
         if (resolved.isNullOrBlank()) {
@@ -83,6 +104,30 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
             } else {
                 nativeWidget.removeAttribute("src")
                 nativeWidget.removeAttribute("data-genericui-placeholder-active")
+            }
+            return
+        }
+
+        val preloadedReady = !WebBrowserDomBridge.deferSimulatedImageLoads && (
+            WebBrowserDomBridge.isPreloadedImageReady(resolved) ||
+                (!rawKey.isNullOrBlank() && WebBrowserDomBridge.isPreloadedImageReady(rawKey)) ||
+                DataUrlCodec.isDataUrl(resolved)
+            )
+        if (preloadedReady) {
+            loadingState = false
+            nativeWidget.removeAttribute("data-genericui-loading")
+            nativeWidget.removeAttribute("data-genericui-placeholder-active")
+            nativeWidget.removeAttribute("data-genericui-target-src")
+            nativeWidget.setAttribute("data-load-state", "loaded")
+            nativeWidget.setAttribute("src", resolved)
+            val dims = WebBrowserDomBridge.getPreloadedImageDimensions(resolved)
+                ?: rawKey?.takeIf { it.isNotBlank() }?.let { WebBrowserDomBridge.getPreloadedImageDimensions(it) }
+            if (dims != null) {
+                nativeWidget.setAttribute("data-natural-width", dims.first.toString())
+                nativeWidget.setAttribute("data-natural-height", dims.second.toString())
+            }
+            if (!WebBrowserDomBridge.isBrowserEnvironment) {
+                onLoadCallback?.invoke()
             }
             return
         }
@@ -166,7 +211,18 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
 
     override fun getSourceUrl(): String? = sourceUrl
 
+    override fun setPlaceholderResource(resId: ResourceID?) {
+        placeholderResId = resId
+        if (resId == null) {
+            setPlaceholderUrl(null)
+            return
+        }
+        WebResourceResolverImpl.ensureBuiltinsRegistered()
+        setPlaceholderUrl(WebResourceResolverImpl.resolveResourceUrl(resId))
+    }
+
     override fun setPlaceholderUrl(url: String?) {
+        placeholderResId = null
         placeholderUrl = resolveResourceUrl(url)
         if (!placeholderUrl.isNullOrBlank()) {
             nativeWidget.setAttribute("data-genericui-placeholder", placeholderUrl!!)
@@ -201,19 +257,20 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
     private fun resolveResourceUrl(url: String?): String? {
         if (url == null) return null
         val trimmed = url.trim()
-        if (trimmed.equals("res://drawable/loading", ignoreCase = true) ||
-            trimmed.equals("drawable/loading.svg", ignoreCase = true) ||
-            trimmed.equals("assets/drawable/loading.svg", ignoreCase = true) ||
-            trimmed.equals("loading.svg", ignoreCase = true)
-        ) {
-            return WebBrowserDomBridge.getPreloadedResourceDataUrl(trimmed)
-                ?: com.nexustools.genericui.res.Resources.DEFAULT_LOADING_SVG_DATA_URL
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.startsWith("res://", ignoreCase = true)) {
+            WebResourceResolverImpl.ensureBuiltinsRegistered()
+            Resources.activeTable.findResourceId(trimmed)?.let { resId ->
+                return WebResourceResolverImpl.resolveResourceUrl(resId)
+            }
+            return WebBrowserDomBridge.getPreloadedImageUrl(trimmed)
+                ?: WebBrowserDomBridge.getPreloadedResourceUrl(trimmed)
+                ?: WebBrowserDomBridge.getPreloadedResourceDataUrl(trimmed)
+                ?: trimmed
         }
-        return if (trimmed.startsWith("res://", ignoreCase = true)) {
-            WebBrowserDomBridge.getPreloadedResourceDataUrl(trimmed) ?: trimmed
-        } else {
-            trimmed
-        }
+        return WebBrowserDomBridge.getPreloadedImageUrl(trimmed)
+            ?: WebBrowserDomBridge.getPreloadedResourceUrl(trimmed)
+            ?: trimmed
     }
 
     override fun setFallbackText(fallback: String?) {

@@ -123,7 +123,7 @@ val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloade
         )
         val cssPayload = ".accent-btn { background-color: #2563eb; color: #ffffff; border-radius: 8px; }"
         WebBrowserDomBridge.registerPreloadedResource(
-            key = styleResId.toResourceUri(),
+            key = styleResId.canonicalRelativePath,
             mimeType = "text/css",
             bytes = cssPayload.encodeToByteArray(),
             text = cssPayload
@@ -167,7 +167,7 @@ val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloade
             0x01, 0x02, 0x03, 0x04
         )
         WebBrowserDomBridge.registerPreloadedResource(
-            key = logoResId.toResourceUri(),
+            key = logoResId.canonicalRelativePath,
             mimeType = "image/png",
             bytes = fakePngBytes
         )
@@ -322,7 +322,7 @@ val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloade
                 )
                 val bookCssPayload = ".book-page h1 { color: #1e3a8a; font-family: Georgia, serif; }"
                 WebBrowserDomBridge.registerPreloadedResource(
-                    key = bookStyleResId.toResourceUri(),
+                    key = bookStyleResId.canonicalRelativePath,
                     mimeType = "text/css",
                     bytes = bookCssPayload.encodeToByteArray(),
                     text = bookCssPayload
@@ -359,5 +359,39 @@ val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloade
                 expect(webBook.nativeWidget.children.first()).toEqual(pageDom)
                 expect(pageDom.children.contains(webPageImage.nativeWidget)).toBe(true)
 
+    }
+
+    it("testWebResourceResolverRegistersLoadingPlaceholderWithoutFilenameAliasAndExposesBrowserPeerHelper", timeoutMs = 10_000L) {
+        WebBrowserDomBridge.clearPreloadedResources()
+        val resolver = WebResourceResolverImpl()
+        val expectedLoadingPath = Resources.LOADING_IMAGE.canonicalRelativePath
+        expect(resolver.resolveUrl(Resources.LOADING_IMAGE)).toEqual(expectedLoadingPath)
+
+        val hashedLoadingUrl = "$expectedLoadingPath?abc123"
+        WebBrowserDomBridge.registerPreloadedResourceUrl(
+            key = expectedLoadingPath,
+            url = hashedLoadingUrl,
+            mimeType = "image/svg+xml",
+            kind = "image",
+            loaded = true
+        )
+        expect(resolver.resolveUrl(Resources.LOADING_IMAGE)).toEqual(hashedLoadingUrl)
+        expect(WebBrowserDomBridge.getPreloadedImageUrl(expectedLoadingPath)).toEqual(hashedLoadingUrl)
+
+        val img = WebImageImpl()
+        img.setPlaceholderUrl(ImageLoader.DEFAULT_PLACEHOLDER_URI)
+        expect(img.getPlaceholderUrl()).toEqual(hashedLoadingUrl)
+
+        // Legacy raw filename without res:// scheme is NOT rewritten to DEFAULT_LOADING_SVG
+        img.setPlaceholderUrl("custom-relative.svg")
+        expect(img.getPlaceholderUrl()).toEqual("custom-relative.svg")
+
+        val domEl = img.nativeWidget
+        expect(WebBrowserDomBridge.unwrapBrowserElement(domEl) === domEl.nativeBrowserPeer).toBe(true)
+        val peered = WebBrowserDomBridge.withBrowserPeer(domEl) { peer ->
+            peer === domEl.nativeBrowserPeer
+        }
+        expect(peered).toBe(true)
+        img.dispose()
     }
 }

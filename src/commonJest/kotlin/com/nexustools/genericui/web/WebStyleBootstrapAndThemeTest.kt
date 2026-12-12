@@ -425,4 +425,159 @@ val webStyleBootstrapAndThemeSuite: JestSuiteNode = jestSuite("WebStyleBootstrap
         WebBrowserDomBridge.clearPreloadedResources()
 
     }
+
+    it("testThemeSyncStylesheetOrderingStyledVisualsAndDialogTheming") {
+        val prevFactory = GenericUI.activeFactory
+        val factory = WebNativeFactory()
+        GenericUI.activeFactory = factory
+        WebStyleSheetManager.clear()
+        WebBrowserDomBridge.clearPreloadedResources()
+        com.nexustools.genericui.style.css.StyleSheetRegistry.clear()
+
+        try {
+            // 1. WebStyleSheetManager maps gui/genericui-theme.css?sha1 -> genericui-build-theme-css
+            // and mounts library style.scss BEFORE #genericui-build-theme-css and app stylesheets.
+            expect(WebStyleSheetManager.linkIdForHref("gui/genericui-theme.css?deadbeef")).toEqual("genericui-build-theme-css")
+            val testThemeCss = ":root { --gui-test-theme: 1; }"
+            WebBrowserDomBridge.registerPreloadedResource(
+                "gui/genericui-theme.css",
+                "text/css",
+                testThemeCss.encodeToByteArray(),
+                testThemeCss
+            )
+
+            val libSheet = object : PrecompiledStyleSheet {
+                override val name: String = "media_style"
+                override val rawCss: String = ".expanding-volume { display: flex; }"
+                override val sourcePath: String = "extensions/media/media/src/commonMain/resources/styles/style.scss"
+                override val cssResourcePath: String = "styles/media_style.css"
+                override val styleSheet: CssStyleSheet = CssStyleSheet.parse(
+                    ".expanding-volume { display: flex; }",
+                    com.nexustools.genericui.enums.system.BackendTarget.Web
+                )
+            }
+            com.nexustools.genericui.style.css.StyleSheetRegistry.register(libSheet)
+
+            val app = factory.createApplication() as WebApplicationImpl
+            WebStyleSheetManager.addStyleSheet("app/main.css", app.nativeApplication)
+            WebStyleSheetManager.mountRegisteredModuleAndThemeStyleSheets(app.nativeApplication)
+
+            val linkIds = WebStyleSheetManager.getActiveLinkElements().map { it.id }
+            val libIdx = linkIds.indexOfFirst { it.contains("data-") || it.contains("media") }
+            val themeIdx = linkIds.indexOf("genericui-build-theme-css")
+            val appIdx = linkIds.indexOfFirst { it.contains("app-main-css") }
+            expect(libIdx >= 0).toBe(true)
+            expect(themeIdx >= 0).toBe(true)
+            expect(appIdx >= 0).toBe(true)
+            expect(libIdx < themeIdx).toBe(true)
+            expect(themeIdx < appIdx).toBe(true)
+
+            // 2. Document theme syncs data-bs-theme, colorScheme, and .bs-theme-light/.bs-theme-dark
+            app.setThemeMode(ThemeMode.LIGHT)
+            expect(WebBrowserDomBridge.lastDocumentTheme).toEqual("light")
+            expect(WebBrowserDomBridge.lastDocumentColorScheme).toEqual("light")
+            expect("bs-theme-light" in WebBrowserDomBridge.lastDocumentThemeClasses).toBe(true)
+            expect("bs-theme-dark" in WebBrowserDomBridge.lastDocumentThemeClasses).toBe(false)
+            expect("bs-theme-light" in app.nativeApplication.enumClasses).toBe(true)
+
+            app.setThemeMode(ThemeMode.DARK)
+            expect(WebBrowserDomBridge.lastDocumentTheme).toEqual("dark")
+            expect(WebBrowserDomBridge.lastDocumentColorScheme).toEqual("dark")
+            expect("bs-theme-dark" in WebBrowserDomBridge.lastDocumentThemeClasses).toBe(true)
+            expect("bs-theme-light" in WebBrowserDomBridge.lastDocumentThemeClasses).toBe(false)
+            expect("bs-theme-dark" in app.nativeApplication.enumClasses).toBe(true)
+
+            // 3. setThemeColor preserves opposite-mode lightColors/darkColors
+            val dualConfig = com.nexustools.genericui.style.theme.ThemeConfig(
+                mode = ThemeMode.DARK,
+                lightColors = com.nexustools.genericui.style.theme.ThemeColorSet(
+                    primary = RgbaColor(10, 100, 200),
+                    surface = RgbaColor(245, 246, 248)
+                ),
+                darkColors = com.nexustools.genericui.style.theme.ThemeColorSet(
+                    primary = RgbaColor(80, 140, 255),
+                    surface = RgbaColor(20, 24, 30)
+                )
+            )
+            app.setThemeConfig(dualConfig)
+            app.setThemeColor("#ff3366")
+            val updatedConfig = app.getThemeConfig()
+            expect(updatedConfig.darkColors.primary).toEqual(RgbaColor(255, 51, 102))
+            expect(updatedConfig.lightColors.primary).toEqual(RgbaColor(10, 100, 200))
+            expect(updatedConfig.lightColors.surface).toEqual(RgbaColor(245, 246, 248))
+
+            // 4. WebStyledVisualUtil resolves ancestor theme and skips redundant inline button colors
+            val darkHost = WebDomElement("div").apply { setAttribute("data-surface-theme", "dark") }
+            val lightHost = WebDomElement("div").apply { setAttribute("data-bs-theme", "light") }
+            val nestedChild = WebDomElement("span")
+            darkHost.appendChild(lightHost)
+            lightHost.appendChild(nestedChild)
+            expect(WebStyledVisualUtil.resolveIsDarkTheme(darkHost)).toBe(true)
+            expect(WebStyledVisualUtil.resolveIsDarkTheme(nestedChild)).toBe(false)
+
+            val semanticBtn = WebStyledButtonImpl().apply {
+                nativeWidget.setEnumClasses(listOf("styled-btn", "styled-btn-primary"))
+                setBaseVisuals(
+                    com.nexustools.genericui.style.css.StyledVisualSpec(
+                        backgroundColor = RgbaColor(1, 2, 3),
+                        textColor = RgbaColor(250, 250, 250),
+                        borderWidthPx = 1f,
+                        borderColor = RgbaColor(4, 5, 6),
+                        borderRadiusPx = 6f
+                    )
+                )
+            }
+            expect(semanticBtn.nativeWidget.getStyle("background-color")).toBeNull()
+            expect(semanticBtn.nativeWidget.getStyle("color")).toBeNull()
+            expect(semanticBtn.nativeWidget.getStyle("border-color")).toBeNull()
+            expect(semanticBtn.nativeWidget.getStyle("border-radius")).toEqual("6px")
+
+            // Explicit ComponentStyle color override is still respected on semantic button
+            semanticBtn.applyComponentStyle(
+                com.nexustools.genericui.style.css.ComponentStyle().apply {
+                    color = RgbaColor(220, 30, 40)
+                }
+            )
+            expect(semanticBtn.nativeWidget.getStyle("color")).toEqual("rgb(220, 30, 40)")
+
+            // 5. WebDialogWindowImpl syncs surfaceThemeOverride -> data-bs-theme and forwards surface styles to modalContent
+            val dialog = factory.createDialogWindow() as WebDialogWindowImpl
+            dialog.setAttribute("data-surface-theme", "light")
+            expect(dialog.nativeWidget.getAttribute("data-bs-theme")).toEqual("light")
+            expect("bs-theme-light" in dialog.nativeWidget.classList).toBe(true)
+            dialog.applyComponentStyle(
+                com.nexustools.genericui.style.css.ComponentStyle().apply {
+                    backgroundColor = RgbaColor(30, 35, 45)
+                    borderRadius = CssCornerRadii.px(14f)
+                    backdropFilter = com.nexustools.genericui.style.css.CssFilter.blur(CssLength.px(12f))
+                }
+            )
+            expect(dialog.modalContent.getStyle("background-color")).toEqual("rgb(30, 35, 45)")
+            expect(dialog.modalContent.getStyle("border-radius")).toEqual("14px")
+            expect(dialog.modalContent.getStyle("backdrop-filter")).toEqual("blur(12px)")
+            expect(dialog.nativeWidget.getStyle("background-color")).toEqual("transparent")
+            expect(dialog.nativeWidget.getStyle("backdrop-filter")).toBeNull()
+            dialog.dispose()
+
+            // 6. WebStandardDialogsImpl attaches modal-content theming and owner data-bs-theme
+            val ownerWindow = factory.createWindow() as WebWindowImpl
+            ownerWindow.nativeWidget.setAttribute("data-surface-theme", "dark")
+            val stdDialogs = factory.createStandardDialogs() as WebStandardDialogsImpl
+            stdDialogs.showChoice(ownerWindow, "Theme Choice", "Pick one", listOf("One", "Two"), 0) {}
+            val stdDialogEl = stdDialogs.activeDialogElement
+            expect(stdDialogEl).toBeNotNull()
+            if (stdDialogEl != null) {
+                expect("modal-content" in stdDialogEl.classList).toBe(true)
+                expect(stdDialogEl.getAttribute("data-bs-theme")).toEqual("dark")
+                expect(stdDialogEl.style["background-color"]).toEqual("var(--bs-modal-bg, var(--bs-body-bg))")
+            }
+            stdDialogs.dispose()
+            app.dispose()
+        } finally {
+            GenericUI.activeFactory = prevFactory
+            com.nexustools.genericui.style.css.StyleSheetRegistry.clear()
+            WebStyleSheetManager.clear()
+            WebBrowserDomBridge.clearPreloadedResources()
+        }
+    }
 }
