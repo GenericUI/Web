@@ -5,7 +5,7 @@ import com.nexustools.genericui.nativeimpl.typography.TextNativeImpl
 /**
  * Web implementation of [TextNativeImpl].
  */
-class WebTextImpl(
+internal class WebTextImpl(
     tagName: String = "span",
     classPrefix: String = ""
 ) : WebBaseNativeImpl(tagName, classPrefix), TextNativeImpl<WebDomElement> {

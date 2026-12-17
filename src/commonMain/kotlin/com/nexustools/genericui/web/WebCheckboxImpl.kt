@@ -9,7 +9,7 @@ import com.nexustools.genericui.nativeimpl.form.CheckboxNativeImpl
  * - `<input class="form-check-input" type="checkbox|radio" role="switch">`
  * - `<label class="form-check-label">`
  */
-class WebCheckboxImpl(
+internal class WebCheckboxImpl(
     val switchStyle: Boolean = false,
     val radioStyle: Boolean = false
 ) : WebBaseNativeImpl("div", "form-check"), CheckboxNativeImpl<WebDomElement> {

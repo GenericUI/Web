@@ -397,7 +397,7 @@ val webCodecStylingDialogsHistoryTimerTraySuite: JestSuiteNode = jestSuite("WebC
         // 4. cancel and window-focus-fallback events
         dialog.showFileBrowser(
             parentWindow = parentWindow,
-            request = FileBrowserRequest(mode = FileBrowserMode.SAVE_FILE),
+            request = FileBrowserRequest(mode = FileBrowserMode.OPEN_SINGLE_FILE),
             callback = object : FileBrowserCallback {
                 override fun onFilesSelected(files: List<SelectedFile>, selectedFilter: FileTypeFilter?) {}
                 override fun onCancelled() { cancelCount++ }
@@ -436,62 +436,70 @@ val webCodecStylingDialogsHistoryTimerTraySuite: JestSuiteNode = jestSuite("WebC
     }
 
     it("webFragmentHistoryBridgeSerializesBundlesNavigatesAndDisposes") {
+        WebBrowserDomBridge.resetSimulatedHistoryState()
+        WebBrowserDomBridge.forceSimulatedHistoryInTest = true
         val bridge = WebFragmentHistoryBridge()
-        expect(bridge.isSupported).toBe(true)
+        try {
+            expect(bridge.isSupported).toBe(true)
 
-        val popEvents = mutableListOf<Triple<String, Int?, FragmentBundle?>>()
-        bridge.setOnPopStateListener { route, idx, state ->
-            popEvents.add(Triple(route, idx, state))
+            val popEvents = mutableListOf<Triple<String, Int?, FragmentBundle?>>()
+            bridge.setOnPopStateListener { route, idx, state ->
+                popEvents.add(Triple(route, idx, state))
+            }
+
+            val bundle1 = FragmentBundle().apply {
+                putInt("tab", 2)
+                putLong("smallLong", 42L)
+                putLong("bigLong", 9_000_000_000_123L)
+                putDouble("zoom", 1.5)
+                putBoolean("pinned", true)
+                putString("query", "podcast")
+            }
+            bridge.pushState("#/library", 0, "Library", bundle1)
+            expect(bridge.currentRouteHash()).toEqual("/library")
+            expect(bridge.currentHistoryIndex()).toEqual(0)
+            val restored1 = bridge.currentSavedState()
+            expect(restored1).toBeNotNull(); if (restored1 == null) throw AssertionError("Expected restored bundle")
+            expect(restored1.getInt("tab")).toEqual(2)
+            expect(restored1.getLong("smallLong")).toEqual(42L)
+            expect(restored1.getLong("bigLong")).toEqual(9_000_000_000_123L)
+            expect(restored1.getDouble("zoom")).toEqual(1.5)
+            expect(restored1.getBoolean("pinned")).toBe(true)
+            expect(restored1.getString("query")).toEqual("podcast")
+
+            val bundle2 = FragmentBundle().apply { putString("episode", "ep-10") }
+            bridge.pushState("/player", 1, "Player", bundle2)
+            expect(bridge.currentRouteHash()).toEqual("/player")
+
+            bridge.replaceState("/player/details", 1, "Details", FragmentBundle())
+            expect(bridge.currentRouteHash()).toEqual("/player/details")
+
+            expect(bridge.goBack()).toBe(true)
+            expect(popEvents.last().first).toEqual("/library")
+            expect(popEvents.last().second).toEqual(0)
+            expect(popEvents.last().third?.getString("query")).toEqual("podcast")
+
+            expect(bridge.goForward()).toBe(true)
+            expect(popEvents.last().first).toEqual("/player/details")
+
+            // Static serialization edge cases
+            expect(WebFragmentHistoryBridge.serializeBundle(null)).toBeNull()
+            expect(WebFragmentHistoryBridge.serializeBundle(FragmentBundle())).toEqual("{}")
+            expect(WebFragmentHistoryBridge.deserializeBundle(null)).toBeNull()
+            expect(WebFragmentHistoryBridge.deserializeBundle("   ")).toBeNull()
+            expect(WebFragmentHistoryBridge.deserializeBundle("{not-json")).toBeNull()
+
+            bridge.dispose()
+            expect(bridge.goBack()).toBe(false)
+            expect(bridge.goForward()).toBe(false)
+            bridge.pushState("/ignored", 2, "Ignored", null)
+            bridge.replaceState("/ignored2", 2, "Ignored2", null)
+            expect(bridge.currentRouteHash()).toEqual("/player/details")
+        } finally {
+            bridge.dispose()
+            WebBrowserDomBridge.forceSimulatedHistoryInTest = false
+            WebBrowserDomBridge.resetSimulatedHistoryState()
         }
-
-        val bundle1 = FragmentBundle().apply {
-            putInt("tab", 2)
-            putLong("smallLong", 42L)
-            putLong("bigLong", 9_000_000_000_123L)
-            putDouble("zoom", 1.5)
-            putBoolean("pinned", true)
-            putString("query", "podcast")
-        }
-        bridge.pushState("#/library", 0, "Library", bundle1)
-        expect(bridge.currentRouteHash()).toEqual("/library")
-        expect(bridge.currentHistoryIndex()).toEqual(0)
-        val restored1 = bridge.currentSavedState()
-        expect(restored1).toBeNotNull(); if (restored1 == null) throw AssertionError("Expected restored bundle")
-        expect(restored1.getInt("tab")).toEqual(2)
-        expect(restored1.getLong("smallLong")).toEqual(42L)
-        expect(restored1.getLong("bigLong")).toEqual(9_000_000_000_123L)
-        expect(restored1.getDouble("zoom")).toEqual(1.5)
-        expect(restored1.getBoolean("pinned")).toBe(true)
-        expect(restored1.getString("query")).toEqual("podcast")
-
-        val bundle2 = FragmentBundle().apply { putString("episode", "ep-10") }
-        bridge.pushState("/player", 1, "Player", bundle2)
-        expect(bridge.currentRouteHash()).toEqual("/player")
-
-        bridge.replaceState("/player/details", 1, "Details", FragmentBundle())
-        expect(bridge.currentRouteHash()).toEqual("/player/details")
-
-        expect(bridge.goBack()).toBe(true)
-        expect(popEvents.last().first).toEqual("/library")
-        expect(popEvents.last().second).toEqual(0)
-        expect(popEvents.last().third?.getString("query")).toEqual("podcast")
-
-        expect(bridge.goForward()).toBe(true)
-        expect(popEvents.last().first).toEqual("/player/details")
-
-        // Static serialization edge cases
-        expect(WebFragmentHistoryBridge.serializeBundle(null)).toBeNull()
-        expect(WebFragmentHistoryBridge.serializeBundle(FragmentBundle())).toEqual("{}")
-        expect(WebFragmentHistoryBridge.deserializeBundle(null)).toBeNull()
-        expect(WebFragmentHistoryBridge.deserializeBundle("   ")).toBeNull()
-        expect(WebFragmentHistoryBridge.deserializeBundle("{not-json")).toBeNull()
-
-        bridge.dispose()
-        expect(bridge.goBack()).toBe(false)
-        expect(bridge.goForward()).toBe(false)
-        bridge.pushState("/ignored", 2, "Ignored", null)
-        bridge.replaceState("/ignored2", 2, "Ignored2", null)
-        expect(bridge.currentRouteHash()).toEqual("/player/details")
     }
 
     it("webUiTimerImplAndWebSystemTrayImplEnforceTimersAndUnsupportedContracts") {

@@ -5,7 +5,7 @@ import com.nexustools.genericui.nativeimpl.form.RangeSliderNativeImpl
 /**
  * Web implementation of [RangeSliderNativeImpl] rendered as `<input type="range" class="form-range">`.
  */
-class WebRangeSliderImpl : WebBaseNativeImpl("input", "form-range"), RangeSliderNativeImpl<WebDomElement> {
+internal class WebRangeSliderImpl : WebBaseNativeImpl("input", "form-range"), RangeSliderNativeImpl<WebDomElement> {
     private var minVal: Double = 0.0
     private var maxVal: Double = 100.0
     private var stepVal: Double = 1.0

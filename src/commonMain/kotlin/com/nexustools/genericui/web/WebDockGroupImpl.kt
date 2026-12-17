@@ -6,7 +6,7 @@ import com.nexustools.genericui.nativeimpl.dock.DockGroupNativeImpl
 /**
  * Web implementation of [DockGroupNativeImpl] rendered as `<genericui:dockgroup class="dock-group">`.
  */
-class WebDockGroupImpl : WebBaseContainerNativeImpl("genericui:dockgroup", "dock-group"), DockGroupNativeImpl<WebDomElement> {
+internal class WebDockGroupImpl : WebBaseContainerNativeImpl("genericui:dockgroup", "dock-group"), DockGroupNativeImpl<WebDomElement> {
     private var groupMode: DockGroupMode = DockGroupMode.TABBED
     private var activeIndex: Int = 0
 

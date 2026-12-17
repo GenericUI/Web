@@ -6,7 +6,7 @@ import com.nexustools.genericui.nativeimpl.shell.MenuBarNativeImpl
  * Web implementation of [MenuBarNativeImpl] rendered as
  * `<genericui:menubar class="navbar navbar-expand genericui-menubar" role="menubar">`.
  */
-class WebMenuBarImpl :
+internal class WebMenuBarImpl :
     WebBaseContainerNativeImpl("genericui:menubar", "navbar navbar-expand genericui-menubar"),
     MenuBarNativeImpl<WebDomElement> {
 

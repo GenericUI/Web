@@ -8,7 +8,7 @@ import com.nexustools.genericui.permission.PermissionId
  * Web `navigator.permissions` and `Notification.permission` implementation of
  * [PermissionManagerNativeImpl].
  */
-class WebPermissionManagerImpl : PermissionManagerNativeImpl {
+internal class WebPermissionManagerImpl : PermissionManagerNativeImpl {
     override var isDisposed: Boolean = false
         private set
 

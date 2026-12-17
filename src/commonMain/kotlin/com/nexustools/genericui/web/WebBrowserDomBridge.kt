@@ -6,9 +6,11 @@ import com.nexustools.genericui.image.ImageColorSpace
 import com.nexustools.genericui.image.PixelFormat
 import com.nexustools.genericui.res.DataUrlCodec
 import com.nexustools.genericui.style.color.RgbaColor
+import com.nexustools.genericui.util.db.DatabaseColumnType
 import com.nexustools.genericui.util.db.DatabaseRecord
 import com.nexustools.genericui.util.db.DatabaseTableSchema
 import com.nexustools.genericui.util.db.DatabaseValue
+import com.nexustools.knode.buffer.KNodeBuffer
 
 /**
  * Multiplatform bridge synchronizing [WebDomElement] nodes and events with the live browser DOM
@@ -75,7 +77,8 @@ expect object WebBrowserDomBridge {
     )
     fun registerWindowKeyEvents(
         onKeyDown: (com.nexustools.genericui.event.KeyEvent) -> Unit,
-        onKeyUp: (com.nexustools.genericui.event.KeyEvent) -> Unit
+        onKeyUp: (com.nexustools.genericui.event.KeyEvent) -> Unit,
+        onShortcutKeyDown: ((com.nexustools.genericui.event.KeyEvent) -> Boolean)? = null
     )
     fun schedulePostLayoutPass(block: () -> Unit)
     fun requestAnimationFrame(callback: () -> Unit): Int
@@ -121,6 +124,7 @@ expect object WebBrowserDomBridge {
     fun historyForward(): Boolean
     fun getCurrentHistoryState(): Pair<Int?, String?>
     fun registerPopStateListener(onPopState: (routeHash: String, historyIndex: Int?, stateJson: String?) -> Unit)
+    fun resetSimulatedHistoryState()
 
     fun getPreloadedResourceUrl(key: String): String?
     fun getPreloadedImageUrl(key: String): String?
@@ -221,7 +225,32 @@ expect object WebBrowserDomBridge {
     fun hasNavigatorClipboardApi(): Boolean
     fun readBrowserClipboardTextAsync(onResult: (String?) -> Unit)
     fun writeBrowserClipboardTextAsync(text: String, onComplete: () -> Unit)
+
+    fun currentEpochMillis(): Long
+    val hasIndexedDb: Boolean
+
+    internal fun ensureUserDirBrowserIndexedDb(
+        dbName: String,
+        onHydratedEntry: (storeName: String, key: String, bytes: ByteArray) -> Unit
+    ): Boolean
+    internal fun hasUserDirBrowserError(dbName: String): Boolean
+    internal fun enqueueUserDirBrowserPut(dbName: String, storeName: String, key: String, bytes: ByteArray): Boolean
+    internal fun enqueueUserDirBrowserDelete(dbName: String, storeName: String, key: String): Boolean
+    internal fun enqueueUserDirBrowserClear(dbName: String, storeName: String): Boolean
+
+    internal suspend fun browserIdbDatabaseEnsureTable(indexedDbName: String, storeName: String, version: Int): Boolean
+    internal suspend fun browserIdbDatabasePutRecord(indexedDbName: String, storeName: String, key: String, encodedRecord: ByteArray): Boolean
+    internal suspend fun browserIdbDatabaseGetRecord(indexedDbName: String, storeName: String, key: String): ByteArray?
+    internal suspend fun browserIdbDatabaseGetAllRecords(indexedDbName: String, storeName: String): List<ByteArray>
+    internal suspend fun browserIdbDatabaseDeleteRecord(indexedDbName: String, storeName: String, key: String): Boolean
+    internal suspend fun browserIdbDatabaseKeys(indexedDbName: String, storeName: String, prefix: String): List<String>
+    internal suspend fun browserIdbDatabaseClearTable(indexedDbName: String, storeName: String): Int
+    internal suspend fun browserIdbDatabaseDropTable(indexedDbName: String, storeName: String): Boolean
+    internal suspend fun browserIdbDatabaseTables(indexedDbName: String): List<String>
 }
+
+internal fun shouldPreventDefaultBrowserKeyEvent(event: com.nexustools.genericui.event.KeyEvent): Boolean =
+    event.isDefaultPrevented || event.isPropagationStopped
 
 internal var lastSplashScreenStatusState: String = WebSplashConfig.STATUS_INITIALIZING
 internal var lastSplashScreenStatusTypeState: BootstrapType = BootstrapType.NONE
@@ -307,7 +336,19 @@ fun WebBrowserDomBridge.resetHeadlessSplashScreenState() {
 }
 
 private var deferSimulatedImageLoadsFlag: Boolean = false
+private var forceSimulatedHistoryInTestFlag: Boolean = false
 internal val pendingInvisibleImageRefs = ArrayList<com.nexustools.genericui.util.WeakReference<WebDomElement>>()
+
+/**
+ * When `true` in `:web` unit tests running under a live browser, [WebBrowserDomBridge] routes
+ * history operations through the deterministic in-memory history stack rather than mutating
+ * `window.history` / waiting for asynchronous browser `popstate` events.
+ */
+var WebBrowserDomBridge.forceSimulatedHistoryInTest: Boolean
+    get() = forceSimulatedHistoryInTestFlag
+    set(value) {
+        forceSimulatedHistoryInTestFlag = value
+    }
 
 /**
  * When `true` in headless `:web` unit tests, simulated invisible `HTMLImageElement` loads created by
@@ -1042,6 +1083,13 @@ fun WebBrowserDomBridge.idbUserDirPut(
 ): Boolean {
     val dbName = resolveUserDirIndexedDbName(dbNameOrApp)
     val store = resolveUserDirObjectStoreName(storeName)
+    if (hasIndexedDb && hasUserDirBrowserError(dbName)) {
+        return false
+    }
+    val copy = bytes.copyOf()
+    if (hasIndexedDb && !enqueueUserDirBrowserPut(dbName, store, key, copy)) {
+        return false
+    }
     val dbMap = userDirIndexedDbStores.getOrPut(dbName) {
         LinkedHashMap<String, LinkedHashMap<String, ByteArray>>().apply {
             put("config", LinkedHashMap())
@@ -1049,7 +1097,6 @@ fun WebBrowserDomBridge.idbUserDirPut(
         }
     }
     val objectStore = dbMap.getOrPut(store) { LinkedHashMap() }
-    val copy = bytes.copyOf()
     objectStore[key] = copy
     userDirIdbPutBrowserHook?.invoke(dbName, store, key, copy)
     return true
@@ -1066,7 +1113,14 @@ fun WebBrowserDomBridge.idbUserDirDelete(
 ): Boolean {
     val dbName = resolveUserDirIndexedDbName(dbNameOrApp)
     val store = resolveUserDirObjectStoreName(storeName)
+    if (hasIndexedDb && hasUserDirBrowserError(dbName)) {
+        return false
+    }
     val removed = userDirIndexedDbStores[dbName]?.get(store)?.remove(key) != null
+    if (hasIndexedDb) {
+        val enqueued = enqueueUserDirBrowserDelete(dbName, store, key)
+        if (!enqueued) return false
+    }
     if (removed) {
         userDirIdbDeleteBrowserHook?.invoke(dbName, store, key)
     }
@@ -1100,8 +1154,14 @@ fun WebBrowserDomBridge.idbUserDirClear(
 ): Int {
     val dbName = resolveUserDirIndexedDbName(dbNameOrApp)
     val store = resolveUserDirObjectStoreName(storeName)
+    if (hasIndexedDb && hasUserDirBrowserError(dbName)) {
+        return 0
+    }
     val objectStore = userDirIndexedDbStores[dbName]?.get(store) ?: return 0
     if (prefix.isEmpty()) {
+        if (hasIndexedDb && !enqueueUserDirBrowserClear(dbName, store)) {
+            return 0
+        }
         val count = objectStore.size
         objectStore.clear()
         userDirIdbClearBrowserHook?.invoke(dbName, store)
@@ -1109,6 +1169,9 @@ fun WebBrowserDomBridge.idbUserDirClear(
     }
     val matching = objectStore.keys.filter { it.startsWith(prefix) }
     for (k in matching) {
+        if (hasIndexedDb && !enqueueUserDirBrowserDelete(dbName, store, k)) {
+            return 0
+        }
         objectStore.remove(k)
         userDirIdbDeleteBrowserHook?.invoke(dbName, store, k)
     }
@@ -1156,7 +1219,6 @@ private val isolatedDbVersions = LinkedHashMap<String, Int>()
 private val isolatedDbSchemas = LinkedHashMap<String, LinkedHashMap<String, DatabaseTableSchema>>()
 private val isolatedDbStores =
     LinkedHashMap<String, LinkedHashMap<String, LinkedHashMap<String, DatabaseRecord>>>()
-private var isolatedDbTickCounter: Long = 1700000000000L
 
 /**
  * Builds the strictly isolated IndexedDB database name for a [WebDatabaseNativeImpl] instance:
@@ -1252,7 +1314,7 @@ fun WebBrowserDomBridge.idbDatabasePutRecord(
         enrichedValues["key"] = DatabaseValue.of(record.key)
     }
     if (!enrichedValues.containsKey("updatedAt")) {
-        enrichedValues["updatedAt"] = DatabaseValue.of(++isolatedDbTickCounter)
+        enrichedValues["updatedAt"] = DatabaseValue.of(currentEpochMillis())
     }
     store[record.key] = DatabaseRecord(key = record.key, values = enrichedValues)
     return true
@@ -1367,6 +1429,25 @@ fun WebBrowserDomBridge.idbDatabaseObjectStoreNames(indexedDbName: String): Set<
     isolatedDbSchemas[dbKey]?.keys?.let { rawStores.addAll(it) }
     isolatedDbStores[dbKey]?.keys?.let { rawStores.addAll(it) }
     return rawStores
+}
+
+internal fun WebBrowserDomBridge.recordIsolatedDbStoreMetadata(
+    indexedDbName: String,
+    storeName: String
+) {
+    val dbKey = ensureIsolatedDbNamespace(indexedDbName)
+    val cleanStore = if (storeName.startsWith("tbl:")) storeName else resolveDatabaseObjectStoreName(storeName)
+    isolatedDbStores.getOrPut(dbKey) { LinkedHashMap() }.getOrPut(cleanStore) { LinkedHashMap() }
+}
+
+internal fun WebBrowserDomBridge.removeIsolatedDbStoreMetadata(
+    indexedDbName: String,
+    storeName: String
+) {
+    val dbKey = ensureIsolatedDbNamespace(indexedDbName)
+    val cleanStore = if (storeName.startsWith("tbl:")) storeName else resolveDatabaseObjectStoreName(storeName)
+    isolatedDbSchemas[dbKey]?.remove(cleanStore)
+    isolatedDbStores[dbKey]?.remove(cleanStore)
 }
 
 /**
@@ -1658,4 +1739,154 @@ val WebBrowserDomBridge.lastDocumentThemeClasses: Set<String>
 
 internal fun WebBrowserDomBridge.setAppBadgeHandlerForTests(handler: ((badge: String?) -> Boolean)?) {
     headlessAppBadgeHandler = handler
+}
+
+internal fun WebBrowserDomBridge.hydrateUserDirEntry(
+    dbNameOrApp: String,
+    storeName: String,
+    key: String,
+    bytes: ByteArray
+) {
+    val dbName = resolveUserDirIndexedDbName(dbNameOrApp)
+    val store = resolveUserDirObjectStoreName(storeName)
+    val dbMap = userDirIndexedDbStores.getOrPut(dbName) {
+        LinkedHashMap<String, LinkedHashMap<String, ByteArray>>().apply {
+            put("config", LinkedHashMap())
+            put("cache", LinkedHashMap())
+        }
+    }
+    val objectStore = dbMap.getOrPut(store) { LinkedHashMap() }
+    if (!objectStore.containsKey(key)) {
+        objectStore[key] = bytes.copyOf()
+    }
+}
+
+private const val RECORD_MAGIC_0: Byte = 'G'.code.toByte()
+private const val RECORD_MAGIC_1: Byte = 'D'.code.toByte()
+private const val RECORD_MAGIC_2: Byte = 'B'.code.toByte()
+private const val RECORD_MAGIC_3: Byte = 1
+
+internal fun encodeDatabaseRecordBytes(record: DatabaseRecord): ByteArray {
+    val parts = ArrayList<ByteArray>(record.values.size * 3 + 4)
+    var totalSize = 12
+    val keyBytes = record.key.encodeToByteArray()
+    totalSize += keyBytes.size
+
+    for ((colName, dbVal) in record.values) {
+        val nameBytes = colName.encodeToByteArray()
+        val payloadBytes = when {
+            dbVal.isNull || dbVal.type == null -> ByteArray(0)
+            dbVal.type == DatabaseColumnType.STRING -> (dbVal.stringValue ?: "").encodeToByteArray()
+            dbVal.type == DatabaseColumnType.INT64 -> longToBigEndian(dbVal.longValue ?: 0L)
+            dbVal.type == DatabaseColumnType.FLOAT64 -> longToBigEndian((dbVal.doubleValue ?: 0.0).toRawBits())
+            dbVal.type == DatabaseColumnType.BOOLEAN -> byteArrayOf(if (dbVal.booleanValue == true) 1 else 0)
+            dbVal.type == DatabaseColumnType.BLOB -> dbVal.blobValue?.toByteArray() ?: ByteArray(0)
+            else -> ByteArray(0)
+        }
+        parts.add(nameBytes)
+        parts.add(byteArrayOf(dbValTypeTag(dbVal)))
+        parts.add(payloadBytes)
+        totalSize += 4 + nameBytes.size + 1 + 4 + payloadBytes.size
+    }
+
+    val out = ByteArray(totalSize)
+    var pos = 0
+    out[pos++] = RECORD_MAGIC_0
+    out[pos++] = RECORD_MAGIC_1
+    out[pos++] = RECORD_MAGIC_2
+    out[pos++] = RECORD_MAGIC_3
+    pos = writeIntBE(out, pos, keyBytes.size)
+    keyBytes.copyInto(out, pos)
+    pos += keyBytes.size
+    pos = writeIntBE(out, pos, record.values.size)
+    var i = 0
+    while (i < parts.size) {
+        val nameBytes = parts[i++]
+        val tagByte = parts[i++][0]
+        val payloadBytes = parts[i++]
+        pos = writeIntBE(out, pos, nameBytes.size)
+        nameBytes.copyInto(out, pos)
+        pos += nameBytes.size
+        out[pos++] = tagByte
+        pos = writeIntBE(out, pos, payloadBytes.size)
+        payloadBytes.copyInto(out, pos)
+        pos += payloadBytes.size
+    }
+    return out
+}
+
+internal fun decodeDatabaseRecordBytes(bytes: ByteArray): DatabaseRecord {
+    require(
+        bytes.size >= 12 &&
+            bytes[0] == RECORD_MAGIC_0 &&
+            bytes[1] == RECORD_MAGIC_1 &&
+            bytes[2] == RECORD_MAGIC_2 &&
+            bytes[3] == RECORD_MAGIC_3
+    ) { "Invalid encoded IndexedDB DatabaseRecord header" }
+    var pos = 4
+    val keyLen = readIntBE(bytes, pos)
+    pos += 4
+    val key = bytes.decodeToString(pos, pos + keyLen)
+    pos += keyLen
+    val count = readIntBE(bytes, pos)
+    pos += 4
+    val values = LinkedHashMap<String, DatabaseValue>(count)
+    for (i in 0 until count) {
+        val nameLen = readIntBE(bytes, pos)
+        pos += 4
+        val name = bytes.decodeToString(pos, pos + nameLen)
+        pos += nameLen
+        val tag = bytes[pos++].toInt() and 0xFF
+        val payloadLen = readIntBE(bytes, pos)
+        pos += 4
+        val dbValue = when (tag) {
+            1 -> DatabaseValue.of(bytes.decodeToString(pos, pos + payloadLen))
+            2 -> DatabaseValue.of(readLongBE(bytes, pos))
+            3 -> DatabaseValue.of(Double.fromBits(readLongBE(bytes, pos)))
+            4 -> DatabaseValue.of(payloadLen > 0 && bytes[pos].toInt() != 0)
+            5 -> DatabaseValue.of(KNodeBuffer.wrap(bytes.copyOfRange(pos, pos + payloadLen)))
+            else -> DatabaseValue.Null
+        }
+        pos += payloadLen
+        values[name] = dbValue
+    }
+    return DatabaseRecord(key = key, values = values)
+}
+
+private fun dbValTypeTag(v: DatabaseValue): Byte = when {
+    v.isNull || v.type == null -> 0
+    v.type == DatabaseColumnType.STRING -> 1
+    v.type == DatabaseColumnType.INT64 -> 2
+    v.type == DatabaseColumnType.FLOAT64 -> 3
+    v.type == DatabaseColumnType.BOOLEAN -> 4
+    v.type == DatabaseColumnType.BLOB -> 5
+    else -> 0
+}
+
+private fun writeIntBE(buf: ByteArray, offset: Int, value: Int): Int {
+    buf[offset] = (value ushr 24).toByte()
+    buf[offset + 1] = (value ushr 16).toByte()
+    buf[offset + 2] = (value ushr 8).toByte()
+    buf[offset + 3] = value.toByte()
+    return offset + 4
+}
+
+private fun readIntBE(buf: ByteArray, offset: Int): Int =
+    ((buf[offset].toInt() and 0xFF) shl 24) or
+        ((buf[offset + 1].toInt() and 0xFF) shl 16) or
+        ((buf[offset + 2].toInt() and 0xFF) shl 8) or
+        (buf[offset + 3].toInt() and 0xFF)
+
+private fun longToBigEndian(value: Long): ByteArray = ByteArray(8).also { buf ->
+    for (i in 0 until 8) {
+        buf[i] = (value ushr ((7 - i) * 8)).toByte()
+    }
+}
+
+private fun readLongBE(buf: ByteArray, offset: Int): Long {
+    var acc = 0L
+    for (i in 0 until 8) {
+        acc = (acc shl 8) or (buf[offset + i].toLong() and 0xFFL)
+    }
+    return acc
 }

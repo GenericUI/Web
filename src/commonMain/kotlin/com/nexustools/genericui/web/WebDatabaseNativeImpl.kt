@@ -23,7 +23,7 @@ import kotlinx.coroutines.CoroutineScope
  * **never** conflict with the `"config"` and `"cache"` stores used by `ConfigDirectory` and `CacheDirectory`,
  * even if an application creates a `Database` table literally named `"config"` or `"cache"`.
  */
-class WebDatabaseNativeImpl(
+internal class WebDatabaseNativeImpl(
     databaseName: String = "GenericUI",
     filePath: String = "$databaseName.db",
     version: Int = 1
@@ -34,10 +34,10 @@ class WebDatabaseNativeImpl(
      */
     val indexedDbName: String = buildIsolatedIndexedDbName(databaseName, filePath)
 
-    private var writeTickCounter: Long = 1700000000000L
-
     init {
-        WebBrowserDomBridge.idbDatabaseOpen(indexedDbName, version)
+        if (!WebBrowserDomBridge.hasIndexedDb) {
+            WebBrowserDomBridge.idbDatabaseOpen(indexedDbName, version)
+        }
     }
 
     /**
@@ -49,6 +49,20 @@ class WebDatabaseNativeImpl(
 
     override suspend fun defineTable(schema: DatabaseTableSchema): Boolean {
         if (isDisposed) return false
+        val norm = normalizeTableName(schema.tableName)
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            schemas[norm] = schema
+            val storeName = resolveObjectStoreName(norm)
+            val ok = WebBrowserDomBridge.browserIdbDatabaseEnsureTable(
+                indexedDbName = indexedDbName,
+                storeName = storeName,
+                version = version
+            )
+            if (ok) {
+                WebBrowserDomBridge.recordIsolatedDbStoreMetadata(indexedDbName, storeName)
+            }
+            return ok
+        }
         super.defineTable(schema)
         return WebBrowserDomBridge.idbDatabaseDefineTable(indexedDbName, schema)
     }
@@ -56,28 +70,70 @@ class WebDatabaseNativeImpl(
     override suspend fun putRecord(table: String, record: DatabaseRecord): Boolean {
         if (isDisposed) return false
         val norm = normalizeTableName(table)
-        super.putRecord(norm, record)
-        return WebBrowserDomBridge.idbDatabasePutRecord(indexedDbName, norm, record)
+        val enrichedValues = LinkedHashMap(record.values)
+        if (!enrichedValues.containsKey("key")) {
+            enrichedValues["key"] = DatabaseValue.of(record.key)
+        }
+        if (!enrichedValues.containsKey("updatedAt")) {
+            enrichedValues["updatedAt"] = DatabaseValue.of(WebBrowserDomBridge.currentEpochMillis())
+        }
+        val enrichedRecord = DatabaseRecord(key = record.key, values = enrichedValues)
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            val storeName = resolveObjectStoreName(norm)
+            val ok = WebBrowserDomBridge.browserIdbDatabasePutRecord(
+                indexedDbName = indexedDbName,
+                storeName = storeName,
+                key = enrichedRecord.key,
+                encodedRecord = encodeDatabaseRecordBytes(enrichedRecord)
+            )
+            if (ok) {
+                WebBrowserDomBridge.recordIsolatedDbStoreMetadata(indexedDbName, storeName)
+            }
+            return ok
+        }
+        super.putRecord(norm, enrichedRecord)
+        return WebBrowserDomBridge.idbDatabasePutRecord(indexedDbName, norm, enrichedRecord)
     }
 
     override suspend fun getRecord(table: String, key: String): DatabaseRecord? {
         if (isDisposed) return null
         val norm = normalizeTableName(table)
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            val raw = WebBrowserDomBridge.browserIdbDatabaseGetRecord(
+                indexedDbName = indexedDbName,
+                storeName = resolveObjectStoreName(norm),
+                key = key
+            ) ?: return null
+            return decodeDatabaseRecordBytes(raw)
+        }
         return WebBrowserDomBridge.idbDatabaseGetRecord(indexedDbName, norm, key)
-            ?: super.getRecord(norm, key)
     }
 
     override suspend fun query(query: DatabaseQuery): List<DatabaseRecord> {
         if (isDisposed) return emptyList()
         val norm = normalizeTableName(query.table)
-        val records = WebBrowserDomBridge.idbDatabaseGetAllRecords(indexedDbName, norm)
+        val records = if (WebBrowserDomBridge.hasIndexedDb) {
+            WebBrowserDomBridge.browserIdbDatabaseGetAllRecords(
+                indexedDbName = indexedDbName,
+                storeName = resolveObjectStoreName(norm)
+            ).map { decodeDatabaseRecordBytes(it) }
+        } else {
+            WebBrowserDomBridge.idbDatabaseGetAllRecords(indexedDbName, norm)
+        }
         return query.applyToRecords(records)
     }
 
     override suspend fun count(query: DatabaseQuery): Long {
         if (isDisposed) return 0L
         val norm = normalizeTableName(query.table)
-        val records = WebBrowserDomBridge.idbDatabaseGetAllRecords(indexedDbName, norm)
+        val records = if (WebBrowserDomBridge.hasIndexedDb) {
+            WebBrowserDomBridge.browserIdbDatabaseGetAllRecords(
+                indexedDbName = indexedDbName,
+                storeName = resolveObjectStoreName(norm)
+            ).map { decodeDatabaseRecordBytes(it) }
+        } else {
+            WebBrowserDomBridge.idbDatabaseGetAllRecords(indexedDbName, norm)
+        }
         val activeFilter = query.filter ?: return records.size.toLong()
         return records.count { activeFilter.matches(it) }.toLong()
     }
@@ -86,6 +142,22 @@ class WebDatabaseNativeImpl(
         if (isDisposed) return 0
         val norm = normalizeTableName(query.table)
         val activeFilter = query.filter
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            val storeName = resolveObjectStoreName(norm)
+            if (activeFilter == null) {
+                return WebBrowserDomBridge.browserIdbDatabaseClearTable(indexedDbName, storeName)
+            }
+            val records = WebBrowserDomBridge.browserIdbDatabaseGetAllRecords(indexedDbName, storeName)
+                .map { decodeDatabaseRecordBytes(it) }
+            val matchingKeys = records.filter { activeFilter.matches(it) }.map { it.key }
+            var removed = 0
+            for (k in matchingKeys) {
+                if (WebBrowserDomBridge.browserIdbDatabaseDeleteRecord(indexedDbName, storeName, k)) {
+                    removed++
+                }
+            }
+            return removed
+        }
         if (activeFilter == null) {
             super.clearTable(norm)
             return WebBrowserDomBridge.idbDatabaseClearTable(indexedDbName, norm)
@@ -112,21 +184,21 @@ class WebDatabaseNativeImpl(
         append: Boolean
     ): Boolean {
         if (isDisposed) return false
+        val existingRecord = getRecord(table, key)
         val payload = if (append) {
-            val existing = read(table, key)?.toByteArray() ?: ByteArray(0)
+            val existing = existingRecord?.getBuffer("value")?.toByteArray() ?: ByteArray(0)
             val incoming = buffer.toByteArray()
             KNodeBuffer.wrap(if (existing.isEmpty()) incoming else existing + incoming)
         } else {
             KNodeBuffer.from(buffer)
         }
-        val existingRecord = getRecord(table, key)
         val nextValues = LinkedHashMap<String, DatabaseValue>()
         if (existingRecord != null) {
             nextValues.putAll(existingRecord.values)
         }
         nextValues["key"] = DatabaseValue.of(key)
         nextValues["value"] = DatabaseValue.of(payload)
-        nextValues["updatedAt"] = DatabaseValue.of(++writeTickCounter)
+        nextValues["updatedAt"] = DatabaseValue.of(WebBrowserDomBridge.currentEpochMillis())
         return putRecord(table, DatabaseRecord(key = key, values = nextValues))
     }
 
@@ -159,6 +231,13 @@ class WebDatabaseNativeImpl(
     override suspend fun delete(table: String, key: String): Boolean {
         if (isDisposed) return false
         val norm = normalizeTableName(table)
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            return WebBrowserDomBridge.browserIdbDatabaseDeleteRecord(
+                indexedDbName = indexedDbName,
+                storeName = resolveObjectStoreName(norm),
+                key = key
+            )
+        }
         super.delete(norm, key)
         return WebBrowserDomBridge.idbDatabaseDeleteRecord(indexedDbName, norm, key)
     }
@@ -166,12 +245,25 @@ class WebDatabaseNativeImpl(
     override suspend fun keys(table: String, prefix: String): List<String> {
         if (isDisposed) return emptyList()
         val norm = normalizeTableName(table)
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            return WebBrowserDomBridge.browserIdbDatabaseKeys(
+                indexedDbName = indexedDbName,
+                storeName = resolveObjectStoreName(norm),
+                prefix = prefix
+            )
+        }
         return WebBrowserDomBridge.idbDatabaseKeys(indexedDbName, norm, prefix)
     }
 
     override suspend fun clearTable(table: String): Int {
         if (isDisposed) return 0
         val norm = normalizeTableName(table)
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            return WebBrowserDomBridge.browserIdbDatabaseClearTable(
+                indexedDbName = indexedDbName,
+                storeName = resolveObjectStoreName(norm)
+            )
+        }
         super.clearTable(norm)
         return WebBrowserDomBridge.idbDatabaseClearTable(indexedDbName, norm)
     }
@@ -179,19 +271,41 @@ class WebDatabaseNativeImpl(
     override suspend fun dropTable(table: String): Boolean {
         if (isDisposed) return false
         val norm = normalizeTableName(table)
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            schemas.remove(norm)
+            val storeName = resolveObjectStoreName(norm)
+            val ok = WebBrowserDomBridge.browserIdbDatabaseDropTable(
+                indexedDbName = indexedDbName,
+                storeName = storeName
+            )
+            if (ok) {
+                WebBrowserDomBridge.removeIsolatedDbStoreMetadata(indexedDbName, storeName)
+            }
+            return ok
+        }
         super.dropTable(norm)
         return WebBrowserDomBridge.idbDatabaseDropTable(indexedDbName, norm)
     }
 
     override suspend fun tables(): List<String> {
         if (isDisposed) return emptyList()
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            return WebBrowserDomBridge.browserIdbDatabaseTables(indexedDbName)
+        }
         return WebBrowserDomBridge.idbDatabaseTables(indexedDbName)
     }
 
     override suspend fun totalByteSize(table: String): Long {
         if (isDisposed) return 0L
         val norm = normalizeTableName(table)
-        val records = WebBrowserDomBridge.idbDatabaseGetAllRecords(indexedDbName, norm)
+        val records = if (WebBrowserDomBridge.hasIndexedDb) {
+            WebBrowserDomBridge.browserIdbDatabaseGetAllRecords(
+                indexedDbName = indexedDbName,
+                storeName = resolveObjectStoreName(norm)
+            ).map { decodeDatabaseRecordBytes(it) }
+        } else {
+            WebBrowserDomBridge.idbDatabaseGetAllRecords(indexedDbName, norm)
+        }
         var total = 0L
         for (rec in records) {
             total += rec.getBuffer("value")?.length?.toLong() ?: 0L

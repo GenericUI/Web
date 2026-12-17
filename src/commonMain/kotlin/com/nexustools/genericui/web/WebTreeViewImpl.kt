@@ -18,7 +18,7 @@ import kotlin.math.roundToInt
  * elements ONLY for visible nodes, and unmounts DOM row elements as soon as nodes scroll out of view.
  * Also supports Android-style boundary overscroll stretch via [WebBrowserDomBridge.attachOverscrollStretch].
  */
-class WebTreeViewImpl : WebBaseNativeImpl("genericui:treeview", "tree-view"), TreeViewNativeImpl<WebDomElement> {
+internal class WebTreeViewImpl : WebBaseNativeImpl("genericui:treeview", "tree-view"), TreeViewNativeImpl<WebDomElement> {
 
     private data class FlattenedTreeRow(
         val node: TreeNode<*>,

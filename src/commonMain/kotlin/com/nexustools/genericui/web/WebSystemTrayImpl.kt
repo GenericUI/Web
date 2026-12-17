@@ -9,7 +9,7 @@ import com.nexustools.genericui.nativeimpl.system.SystemTrayNativeImpl
  * when available, and fails fast with [SystemTrayUnsupportedException] on unsupported tray
  * mutators or when app badging is unavailable).
  */
-class WebSystemTrayImpl : SystemTrayNativeImpl {
+internal class WebSystemTrayImpl : SystemTrayNativeImpl {
     override val isSupported: Boolean = false
     override var isDisposed: Boolean = false
         private set

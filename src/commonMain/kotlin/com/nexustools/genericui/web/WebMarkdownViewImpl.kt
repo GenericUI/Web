@@ -5,7 +5,7 @@ import com.nexustools.genericui.nativeimpl.typography.MarkdownViewNativeImpl
 /**
  * Web implementation of [MarkdownViewNativeImpl] rendered as `<genericui:markdownview class="markdown-body">`.
  */
-class WebMarkdownViewImpl : WebBaseNativeImpl("genericui:markdownview", "markdown-body"), MarkdownViewNativeImpl<WebDomElement> {
+internal class WebMarkdownViewImpl : WebBaseNativeImpl("genericui:markdownview", "markdown-body"), MarkdownViewNativeImpl<WebDomElement> {
     private var markdownSource: String = ""
 
     override fun setMarkdown(markdown: String) {

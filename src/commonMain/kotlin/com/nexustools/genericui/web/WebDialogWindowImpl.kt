@@ -24,7 +24,7 @@ import com.nexustools.genericui.web.style.WebCssStyleTranslator
  * - Responsive small-screen sizing where `preferredSize` constrains `.modal-dialog` (`max-width: min(W, calc(100vw - 1rem))`)
  *   and `.modal-content` (`max-height: min(H, calc(100dvh - 1rem))`) instead of shrinking the outer `.modal` container.
  */
-class WebDialogWindowImpl :
+internal class WebDialogWindowImpl :
     WebBaseContainerNativeImpl("genericui:dialogwindow", "modal fade"),
     DialogWindowNativeImpl<WebDomElement> {
 

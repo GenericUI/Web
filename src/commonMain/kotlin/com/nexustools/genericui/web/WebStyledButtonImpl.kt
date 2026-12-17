@@ -10,7 +10,7 @@ import com.nexustools.genericui.style.css.StyledVisualSpec
  * for solid/transparent/gradient backgrounds, borders, corner radii, SVG/image icon tinting,
  * and interactive `:hover`, `:focus`, `:active`, and `:disabled` visual state overrides.
  */
-class WebStyledButtonImpl(
+internal class WebStyledButtonImpl(
     classPrefix: String = "styled-btn"
 ) : WebButtonImpl(classPrefix), StyledButtonNativeImpl<WebDomElement> {
 

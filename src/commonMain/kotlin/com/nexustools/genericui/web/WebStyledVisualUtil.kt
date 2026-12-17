@@ -183,14 +183,14 @@ internal object WebStyledVisualUtil {
             setVisualProp("font-family", it)
         }
         effective.fontSizePx?.takeIf { it > 0f }?.let {
-            setVisualProp("font-size", "${it}px")
+            setVisualProp("font-size", "${WebCssValueSerializer.formatFloat(it)}px")
         }
         effective.fontWeightNumeric?.takeIf { it > 0 }?.let {
             setVisualProp("font-weight", it.toString())
         }
         if (!semanticButton) {
             if (effective.hasBorder) {
-                setVisualProp("border-width", "${effective.borderWidthPx ?: 1f}px")
+                setVisualProp("border-width", "${WebCssValueSerializer.formatFloat(effective.borderWidthPx ?: 1f)}px")
                 setVisualProp("border-style", (effective.borderStyle?.cssValue ?: "solid"))
                 effective.borderColor?.let {
                     setVisualProp("border-color", it.toCssRgbaString())
@@ -206,10 +206,10 @@ internal object WebStyledVisualUtil {
             impl.restoreExplicitComponentStyleProperty("border-color")
         }
         effective.borderRadiusPx?.let {
-            setVisualProp("border-radius", "${it}px")
+            setVisualProp("border-radius", "${WebCssValueSerializer.formatFloat(it)}px")
         }
         effective.opacity?.let {
-            setVisualProp("opacity", it.toString())
+            setVisualProp("opacity", WebCssValueSerializer.formatFloat(it))
         }
         effective.padding?.let { pad ->
             setVisualProp("padding", "${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px")
@@ -227,7 +227,7 @@ internal object WebStyledVisualUtil {
             setVisualProp("min-height", "${it}px")
         }
         if (isFocused && effective.hasFocusRing) {
-            val ringW = effective.focusRingWidthPx ?: 2f
+            val ringW = WebCssValueSerializer.formatFloat(effective.focusRingWidthPx ?: 2f)
             val ringColor = effective.focusRingColor!!.toCssRgbaString()
             setVisualProp("outline", "${ringW}px solid $ringColor")
             setVisualProp("outline-offset", "1px")
@@ -235,10 +235,11 @@ internal object WebStyledVisualUtil {
             setVisualProp("outline", "none")
         }
         val shadowColor = effective.boxShadowColor
-        if (shadowColor != null && (effective.boxShadowBlurPx ?: 0f) > 0f) {
+        val shadowBlur = effective.boxShadowBlurPx
+        if (shadowColor != null && shadowBlur != null && shadowBlur > 0f) {
             setVisualProp(
                 "box-shadow",
-                "0px 2px ${effective.boxShadowBlurPx}px ${shadowColor.toCssRgbaString()}"
+                "0px 2px ${WebCssValueSerializer.formatFloat(shadowBlur)}px ${shadowColor.toCssRgbaString()}"
             )
         }
         WebBackdropFilterUtil.applyToElement(element, effective)

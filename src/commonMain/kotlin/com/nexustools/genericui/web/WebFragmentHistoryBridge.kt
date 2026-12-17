@@ -114,7 +114,13 @@ class WebFragmentHistoryBridge : FragmentHistoryBridge {
                             bundle.putInt(k, v.toInt())
                         }
                     }
-                    is Int -> bundle.putInt(k, v)
+                    is Int -> {
+                        if (k in longKeys) {
+                            bundle.putLong(k, v.toLong())
+                        } else {
+                            bundle.putInt(k, v)
+                        }
+                    }
                     is Double -> bundle.putDouble(k, v)
                     is Boolean -> bundle.putBoolean(k, v)
                     is String -> bundle.putString(k, v)

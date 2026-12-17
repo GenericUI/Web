@@ -5,7 +5,7 @@ import com.nexustools.genericui.nativeimpl.system.NetworkMonitorNativeImpl
 /**
  * Web `navigator.onLine` + `window.addEventListener("online"/"offline")` implementation of [NetworkMonitorNativeImpl].
  */
-class WebNetworkMonitorImpl : NetworkMonitorNativeImpl {
+internal class WebNetworkMonitorImpl : NetworkMonitorNativeImpl {
     private var manualOnlineOverride: Boolean? = null
     private var listener: ((Boolean) -> Unit)? = null
     private var unsubscribeBrowserListeners: (() -> Unit)? = null

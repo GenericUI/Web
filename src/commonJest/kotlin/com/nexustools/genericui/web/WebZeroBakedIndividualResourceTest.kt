@@ -170,18 +170,33 @@ val webZeroBakedIndividualResourceSuite: JestSuiteNode = jestSuite("WebZeroBaked
             // Button SVG tinted uses .genericui-icon-mask; untinted falls back to <img>
             val btn = WebButtonImpl()
             btn.setIconResource(svgIconId)
-            expect(btn.nativeWidget.innerHTML.contains("genericui-icon-mask")).toBe(true)
-            expect(btn.nativeWidget.innerHTML.contains(hashedSvgUrl)).toBe(true)
+            val tintedBtnHtml = btn.nativeWidget.toOuterHtml()
+            expect(tintedBtnHtml.contains("genericui-icon-mask")).toBe(true)
+            expect(tintedBtnHtml.contains(hashedSvgUrl)).toBe(true)
             btn.setTintImageToTheme(false)
-            expect(btn.nativeWidget.innerHTML.contains("<img")).toBe(true)
-            expect(btn.nativeWidget.innerHTML.contains(hashedSvgUrl)).toBe(true)
+            val untintedBtnHtml = btn.nativeWidget.toOuterHtml()
+            expect(untintedBtnHtml.contains("<img")).toBe(true)
+            expect(untintedBtnHtml.contains(hashedSvgUrl)).toBe(true)
+
+            // Inline SVG sanitization strips <script>, on* handlers, <foreignObject>, and javascript: URLs
+            btn.setTintImageToTheme(true)
+            btn.setIcon(
+                "<svg viewBox=\"0 0 24 24\" onload=\"alert(1)\"><script>alert(2)</script><foreignObject><div>bad</div></foreignObject><a href=\"javascript:alert(3)\"><path d=\"M0 0h24v24H0z\" fill=\"#000000\" onclick=\"alert(4)\"/></a></svg>"
+            )
+            val sanitizedBtnHtml = btn.nativeWidget.toOuterHtml()
+            expect(sanitizedBtnHtml.contains("<svg")).toBe(true)
+            expect(sanitizedBtnHtml.contains("<script")).toBe(false)
+            expect(sanitizedBtnHtml.contains("foreignObject")).toBe(false)
+            expect(sanitizedBtnHtml.contains("onload")).toBe(false)
+            expect(sanitizedBtnHtml.contains("onclick")).toBe(false)
+            expect(sanitizedBtnHtml.contains("javascript:")).toBe(false)
+            expect(sanitizedBtnHtml.contains("currentColor")).toBe(true)
             btn.dispose()
 
             // Tab SVG tinted uses .gui-tab-icon.genericui-icon-mask; external URLs stay untouched in lookup keys
             val tab = WebTabImpl()
             tab.setIconResourceNative(svgIconId)
-            expect(tab.nativeWidget.innerHTML.contains("genericui-icon-mask") ||
-                tab.buttonElement.children.any { it.innerHTML.contains("genericui-icon-mask") }).toBe(true)
+            expect(tab.buttonElement.toOuterHtml().contains("genericui-icon-mask")).toBe(true)
             tab.dispose()
 
             // External URL lookup key expansion never strips external URLs to bare filenames

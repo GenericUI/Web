@@ -4,8 +4,10 @@ import com.nexustools.genericui.component.action.Button
 import com.nexustools.genericui.component.content.ImageView
 import com.nexustools.genericui.component.document.BookContainer
 import com.nexustools.genericui.component.media.Image
+import com.nexustools.genericui.component.shell.Application
 import com.nexustools.genericui.component.shell.Window
 import com.nexustools.genericui.core.GenericUI
+import com.nexustools.genericui.core.NativeFactory
 import com.nexustools.genericui.enums.document.PrintPageOrientation
 import com.nexustools.genericui.enums.document.PrintPageSize
 import com.nexustools.genericui.geometry.Size
@@ -24,6 +26,29 @@ import com.nexustools.knode.jest.dsl.jestSuite
 
 @JestSuite
 val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloadedResourcesAndDataUrlTest") {
+    var savedFactory: NativeFactory? = null
+    var savedApp: WebApplicationImpl? = null
+
+    beforeEach {
+        savedFactory = GenericUI.activeFactory
+        savedApp = WebApplicationImpl.activeApplication
+        WebStyleSheetManager.clear()
+        StyleSheetRegistry.clear()
+        WebBrowserDomBridge.clearPreloadedResources()
+    }
+
+    afterEach {
+        Application.current?.dispose()
+        val currentWebApp = WebApplicationImpl.activeApplication
+        if (currentWebApp !== savedApp) {
+            currentWebApp?.dispose()
+        }
+        WebStyleSheetManager.clear()
+        StyleSheetRegistry.clear()
+        WebBrowserDomBridge.clearPreloadedResources()
+        GenericUI.activeFactory = savedFactory
+        WebApplicationImpl.activeApplication = savedApp
+    }
 
     it("testDataUrlCodecRoundTripsBinaryAndUtf8CssAndSvgPayloads") {
 
@@ -188,6 +213,8 @@ val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloade
         val imgSrc = webImage.nativeWidget.getAttribute("src").orEmpty()
         expect(imgSrc.startsWith("data:image/png;base64,")).toBe(true)
         expect(DataUrlCodec.decodeBytes(imgSrc)).toEqual(fakePngBytes)
+        window.dispose()
+        app.dispose()
 
     }
 
@@ -196,7 +223,7 @@ val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloade
 
                 val factory = WebNativeFactory()
                 GenericUI.activeFactory = factory
-                factory.createApplication()
+                val app = factory.createApplication() as WebApplicationImpl
 
                 // 1. Direct WebImageImpl.setImageBuffer(buffer)
                 val rawWebImage = factory.createImage() as WebImageImpl
@@ -285,17 +312,17 @@ val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloade
                 val iframeCss = webBook.nativeWidget.getAttribute("data-iframe-css").orEmpty()
                 expect(iframeCss.contains(
                         """.book-page img {
-            max-width: 100% !important;
-            width: 100% !important;
-            height: auto !important;
-            display: block !important;
-        }"""
+    max-width: 100% !important;
+    width: 100% !important;
+    height: auto !important;
+    display: block !important;
+}"""
                     )).toBe(true)
                 expect(iframeCss.contains(
                         """    .book-page img {
-                max-height: 100vh !important;
-                object-fit: contain !important;
-            }"""
+        max-height: 100vh !important;
+        object-fit: contain !important;
+    }"""
                     )).toBe(true)
                 expect(iframeCss.contains("overflow-y: auto !important;")).toBe(true)
                 expect(iframeCss.contains("height: auto !important;")).toBe(true)
@@ -358,6 +385,8 @@ val webPreloadedResourcesAndDataUrlSuite: JestSuiteNode = jestSuite("WebPreloade
                 val pageDom = (page1.nativeImpl as WebBaseNativeImpl).nativeWidget
                 expect(webBook.nativeWidget.children.first()).toEqual(pageDom)
                 expect(pageDom.children.contains(webPageImage.nativeWidget)).toBe(true)
+                window.dispose()
+                app.dispose()
 
     }
 

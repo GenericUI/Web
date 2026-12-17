@@ -43,7 +43,9 @@ val webWindowAlwaysOnTopAndAspectRatioSuite: JestSuiteNode = jestSuite("WebWindo
 
         val factory = WebNativeFactory()
         val app = factory.createApplication() as WebApplicationImpl
-        val win = factory.createWindow() as WebWindowImpl
+        val win = (factory.createWindow() as WebWindowImpl).apply {
+            forceBrowserEnvironmentForTest = false
+        }
 
         expect(win.isAlwaysOnTop()).toBe(false)
         expect(win.nativeWidget.getAttribute("data-always-on-top")).toEqual("false")
@@ -124,7 +126,9 @@ val webWindowAlwaysOnTopAndAspectRatioSuite: JestSuiteNode = jestSuite("WebWindo
         window.addChild(Container())
         window.show(factory)
 
-        val webImpl = window.nativeImpl as WebWindowImpl
+        val webImpl = (window.nativeImpl as WebWindowImpl).apply {
+            forceBrowserEnvironmentForTest = false
+        }
         window.setAlwaysOnTop(true)
         expect(window.isAlwaysOnTop).toBe(true)
         expect(webImpl.isAlwaysOnTop()).toBe(true)
@@ -136,6 +140,7 @@ val webWindowAlwaysOnTopAndAspectRatioSuite: JestSuiteNode = jestSuite("WebWindo
         expect(webImpl.nativeWidget.getAttribute("data-always-on-top")).toEqual("false")
         expect((webImpl.nativeWidget.style["z-index"]?.toIntOrNull() ?: 0) < 100000).toBe(true)
 
+        window.setWindowSize(Size(1280, 800))
         val ratio16By9 = 16.0 / 9.0
         window.setAspectRatio(16, 9)
         expect(window.getWindowSize()).toEqual(Size(1280, 720))

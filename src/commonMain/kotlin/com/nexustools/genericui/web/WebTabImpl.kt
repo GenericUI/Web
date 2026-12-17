@@ -12,7 +12,7 @@ import com.nexustools.genericui.resources.ResourceType
  * (or `<genericui:closeabletab>` when [initialClosable] is `true`) containing a `<button class="nav-link" role="tab">`
  * with optional icon, title, optional badge, optional `.btn-close` close button, or an embedded custom [WebDomElement].
  */
-class WebTabImpl(
+internal class WebTabImpl(
     initialClosable: Boolean = false
 ) : WebBaseContainerNativeImpl(
     if (initialClosable) "genericui:closeabletab" else "genericui:tab",
@@ -112,7 +112,8 @@ class WebTabImpl(
         }
         iconVal = icon
         if (icon != null) {
-            buttonElement.setAttribute("data-icon", icon)
+            val iconAttr = if (icon.trim().startsWith("<")) "inline-svg" else icon
+            buttonElement.setAttribute("data-icon", iconAttr)
         } else {
             buttonElement.removeAttribute("data-icon")
         }
@@ -152,8 +153,8 @@ class WebTabImpl(
 
     private fun syncIconElement() {
         val rawIcon = iconVal?.trim().orEmpty()
+        iconSpan.clearChildren()
         if (rawIcon.isEmpty() && iconResIdVal == null) {
-            iconSpan.innerHTML = ""
             iconSpan.textContent = ""
             iconSpan.style["display"] = "none"
             buttonElement.classList.remove("d-flex")
@@ -190,7 +191,16 @@ class WebTabImpl(
 
         iconSpan.style.remove("filter")
         if (rawIcon.startsWith("<svg", ignoreCase = true)) {
-            iconSpan.innerHTML = rawIcon
+            iconSpan.textContent = ""
+            val svgEl = WebDomContentBuilder.parseAndSanitizeSvgElement(
+                rawSvg = rawIcon,
+                tintToTheme = tintImageToThemeVal
+            )
+            if (svgEl != null) {
+                iconSpan.appendChild(svgEl)
+            } else {
+                iconSpan.style["display"] = "none"
+            }
             return
         }
 
@@ -201,18 +211,24 @@ class WebTabImpl(
             val isSvg = cleanUrl.endsWith(".svg") ||
                 resolvedUrl.startsWith("data:image/svg+xml", ignoreCase = true) ||
                 drawableFormat == "svg"
-            if (tintImageToThemeVal && isSvg) {
-                val safeCssUrl = resolvedUrl.replace("'", "\\'")
-                iconSpan.innerHTML =
-                    "<span class=\"gui-tab-icon genericui-icon-mask\" aria-hidden=\"true\" style=\"width:${iconSizePxVal}px;height:${iconSizePxVal}px;-webkit-mask-image:url('$safeCssUrl');mask-image:url('$safeCssUrl');\"></span>"
+            val iconEl = WebDomContentBuilder.buildIconElement(
+                iconUrl = resolvedUrl,
+                iconClass = "gui-tab-icon",
+                isSvg = isSvg,
+                tintToTheme = tintImageToThemeVal,
+                widthCss = "${iconSizePxVal}px",
+                heightCss = "${iconSizePxVal}px"
+            )
+            if (iconEl != null) {
+                iconSpan.textContent = ""
+                iconSpan.appendChild(iconEl)
             } else {
-                iconSpan.innerHTML =
-                    "<img class=\"gui-tab-icon\" src=\"$resolvedUrl\" alt=\"\" style=\"width:${iconSizePxVal}px;height:${iconSizePxVal}px;object-fit:contain;\" />"
+                iconSpan.textContent = ""
+                iconSpan.style["display"] = "none"
             }
             return
         }
 
-        iconSpan.innerHTML = ""
         if (rawIcon.startsWith("res://", ignoreCase = true)) {
             iconSpan.textContent = ""
             iconSpan.style["display"] = "none"

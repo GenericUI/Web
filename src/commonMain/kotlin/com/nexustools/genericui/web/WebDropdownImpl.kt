@@ -6,7 +6,7 @@ import com.nexustools.genericui.nativeimpl.action.DropdownNativeImpl
  * Web implementation of [DropdownNativeImpl] rendered as a Bootstrap 5 `.dropdown`
  * with a `.btn.dropdown-toggle` button and a `.dropdown-menu` list of `.dropdown-item` buttons.
  */
-class WebDropdownImpl : WebBaseContainerNativeImpl("genericui:dropdown", "dropdown"), DropdownNativeImpl<WebDomElement> {
+internal class WebDropdownImpl : WebBaseContainerNativeImpl("genericui:dropdown", "dropdown"), DropdownNativeImpl<WebDomElement> {
     private var onItemSelectedListener: ((String) -> Unit)? = null
     private var menuOpen: Boolean = false
 

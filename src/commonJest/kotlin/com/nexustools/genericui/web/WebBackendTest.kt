@@ -796,6 +796,7 @@ val webBackendSuite: JestSuiteNode = jestSuite("WebBackendTest") {
         val prevFactory = GenericUI.activeFactory
         val factory = WebNativeFactory()
         GenericUI.activeFactory = factory
+        val window = Window("ButtonTab Test")
         try {
             val container = TabContainer()
             val regularTab = com.nexustools.genericui.component.tabs.Tab(
@@ -813,7 +814,8 @@ val webBackendSuite: JestSuiteNode = jestSuite("WebBackendTest") {
             musicTab.iconPlacement = TabIconPlacement.TOP
             container.addButtonTab(musicTab)
 
-            container.ensureNativeImpl()
+            window.addChild(container)
+            window.show(factory)
             val regularWebTab = regularTab.nativeImpl as WebTabImpl
             val musicWebTab = musicTab.nativeImpl as WebTabImpl
 
@@ -838,6 +840,7 @@ val webBackendSuite: JestSuiteNode = jestSuite("WebBackendTest") {
             expect(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains(".pip-content-slot > *")).toBe(true)
             expect(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains(".nav-link .tab-icon > svg")).toBe(true)
         } finally {
+            window.dispose()
             GenericUI.activeFactory = prevFactory
         }
     }

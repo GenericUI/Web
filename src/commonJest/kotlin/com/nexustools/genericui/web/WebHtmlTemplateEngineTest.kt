@@ -241,7 +241,7 @@ val webHtmlTemplateEngineSuite: JestSuiteNode = jestSuite("WebHtmlTemplateEngine
         expect(loader.contains("link[rel=\"resources\"]")).toBe(true)
         expect(loader.contains("buildHashedResourceUrl")).toBe(true)
         expect(loader.contains("./resources.json")).toBe(true)
-        expect(loader.indexOf("return preloadAllResources(config)") < loader.indexOf("return loadWasmPrimaryWithFallback(config);")).toBe(true)
+        expect(loader.indexOf("return preloadAllResources(config)") < loader.indexOf("return loadWasmPrimaryWithFallback(config)")).toBe(true)
         // WebAssembly failures log silently to the console and show "Loading Fallback" while loading the JS bundle
         expect(loader.contains("\"Loading Fallback\"")).toBe(true)
         expect(loader.contains("logWasmFallbackErrorSilently(wasmErr);")).toBe(true)
@@ -281,7 +281,7 @@ val webHtmlTemplateEngineSuite: JestSuiteNode = jestSuite("WebHtmlTemplateEngine
         expect(lightHtml.contains("<html lang=\"en\" xmlns:genericui=\"https://nexustools.com/ns/genericui\" data-bs-theme=\"light\">")).toBe(true)
 
         val loader = WebWasmJsLoader.DEFAULT_LOADER_SCRIPT
-        expect(loader.contains("document.documentElement.setAttribute('data-bs-theme', theme);")).toBe(true)
+        expect(loader.contains("root.setAttribute('data-bs-theme', theme);")).toBe(true)
         expect(loader.contains("currentTheme === \"auto\"")).toBe(true)
         expect(loader.contains("matchMedia('(prefers-color-scheme: dark)').matches")).toBe(true)
         expect(loader.contains("isDarkMode ? 'Dark mode' : 'Light mode'")).toBe(true)

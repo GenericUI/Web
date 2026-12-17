@@ -10,7 +10,7 @@ import com.nexustools.genericui.style.color.RgbaColor
  * window dialogs and presenting lightweight modal `<dialog>` DOM overlays for `showChoice` and
  * `showColorChooser`.
  */
-class WebStandardDialogsImpl : StandardDialogsNativeImpl {
+internal class WebStandardDialogsImpl : StandardDialogsNativeImpl {
     var activeDialogElement: WebDomElement? = null
         private set
 

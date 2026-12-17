@@ -6,7 +6,7 @@ import com.nexustools.genericui.nativeimpl.dock.DockAreaNativeImpl
 /**
  * Web implementation of [DockAreaNativeImpl] rendered as `<genericui:dockarea class="dock-area">`.
  */
-class WebDockAreaImpl : WebBaseContainerNativeImpl("genericui:dockarea", "dock-area"), DockAreaNativeImpl<WebDomElement> {
+internal class WebDockAreaImpl : WebBaseContainerNativeImpl("genericui:dockarea", "dock-area"), DockAreaNativeImpl<WebDomElement> {
     private var position: DockPosition = DockPosition.RIGHT
     private var collapsed: Boolean = false
 

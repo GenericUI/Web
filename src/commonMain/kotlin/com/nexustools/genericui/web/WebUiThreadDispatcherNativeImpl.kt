@@ -9,6 +9,6 @@ import com.nexustools.genericui.threading.DefaultUiThreadDispatcherNativeImpl
  * [isSplitThreadingEnabled] is `false` so both UI and Logic tasks execute directly on the browser
  * event loop without Web Worker message serialization overhead.
  */
-class WebUiThreadDispatcherNativeImpl : DefaultUiThreadDispatcherNativeImpl(
+internal class WebUiThreadDispatcherNativeImpl : DefaultUiThreadDispatcherNativeImpl(
     isSplitThreadingEnabled = false
 )

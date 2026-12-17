@@ -9,6 +9,9 @@ import com.nexustools.genericui.event.PointerEvent
 import com.nexustools.genericui.event.WheelEvent
 import com.nexustools.genericui.image.ImageBuffer
 import com.nexustools.genericui.res.DataUrlCodec
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 @JsFun("() => typeof document !== 'undefined' && typeof window !== 'undefined'")
 private external fun wasmIsBrowserEnv(): Boolean
@@ -16,13 +19,13 @@ private external fun wasmIsBrowserEnv(): Boolean
 @JsFun("(peer) => { " +
     "const target = peer || (typeof document !== 'undefined' ? document.documentElement : null); " +
     "if (target && typeof target.requestFullscreen === 'function') { " +
-    "  try { target.requestFullscreen(); return true; } catch (_e) { return false; } " +
+    "  try { const p = target.requestFullscreen(); if (p && typeof p.catch === 'function') p.catch(() => {}); return true; } catch (_e) { return false; } " +
     "} return false; }")
 private external fun wasmRequestElementFullscreen(peer: JsAny?): Boolean
 
 @JsFun("() => { " +
     "if (typeof document !== 'undefined' && document.fullscreenElement && typeof document.exitFullscreen === 'function') { " +
-    "  try { document.exitFullscreen(); return true; } catch (_e) { return false; } " +
+    "  try { const p = document.exitFullscreen(); if (p && typeof p.catch === 'function') p.catch(() => {}); return true; } catch (_e) { return false; } " +
     "} return true; }")
 private external fun wasmExitFullscreen(): Boolean
 
@@ -76,8 +79,8 @@ private external fun wasmBindInvisibleImageLoader(
     onError: (String) -> Unit
 ): Boolean
 
-@JsFun("(tagName) => document.createElement(tagName)")
-private external fun wasmCreateElement(tagName: String): JsAny
+@JsFun("(tagName, isSvg) => isSvg ? document.createElementNS('http://www.w3.org/2000/svg', tagName) : document.createElement(tagName)")
+private external fun wasmCreateElement(tagName: String, isSvg: Boolean): JsAny
 
 @JsFun("(oldPeer) => { " +
     "const doc = document; " +
@@ -158,19 +161,20 @@ private external fun wasmEnsurePopupCaptureListenersInstalled(
     "  if (!el || !el.tagName) return false; " +
     "  if (el.isContentEditable) return true; " +
     "  const tag = String(el.tagName).toLowerCase(); " +
-    "  if (tag === 'textarea' || tag === 'select') return true; " +
+    "  if (tag === 'textarea') return !el.readOnly && !el.disabled; " +
+    "  if (tag === 'select') return !el.disabled; " +
     "  if (tag === 'input') { " +
+    "    if (el.readOnly || el.disabled) return false; " +
     "    const t = String(el.getAttribute('type') || el.type || 'text').toLowerCase(); " +
     "    return t !== 'range' && t !== 'button' && t !== 'checkbox' && t !== 'radio' && t !== 'submit' && t !== 'reset' && t !== 'file' && t !== 'color' && t !== 'image'; " +
     "  } " +
     "  return false; " +
     "}; " +
     "peer.addEventListener('click', (ev) => { " +
-    "  if (ev && ev.__genericUiClickHandled) return; " +
     "  let cur = ev ? ev.target : null; let pid = 0; " +
     "  while (cur) { if (typeof cur.__genericUiPeerId === 'number') { pid = cur.__genericUiPeerId | 0; break; } cur = cur.parentElement || cur.parentNode; } " +
     "  const isDirect = !ev || !ev.target || ev.target === peer; " +
-    "  if (onClick(pid, isDirect) && ev) { ev.__genericUiClickHandled = true; } " +
+    "  onClick(pid, isDirect); " +
     "}); " +
     "peer.addEventListener('focus', () => { onFocus(isEditable(peer)); }); " +
     "peer.addEventListener('blur', () => { onBlur(isEditable(peer)); }); " +
@@ -189,7 +193,9 @@ private external fun wasmEnsurePopupCaptureListenersInstalled(
     "}); " +
     "peer.addEventListener('cancel', () => { onCancel(); }); " +
     "peer.addEventListener('wheel', (ev) => { " +
-    "  onWheel(ev.deltaX || 0, ev.deltaY || 0, ev.clientX || 0, ev.clientY || 0); " +
+    "  if (onWheel(ev.deltaX || 0, ev.deltaY || 0, ev.clientX || 0, ev.clientY || 0) && ev && typeof ev.stopPropagation === 'function') { " +
+    "    ev.stopPropagation(); " +
+    "  } " +
     "}); " +
     "peer.addEventListener('load', () => { onLoad(); }); " +
     "peer.addEventListener('error', () => { onError(); }); " +
@@ -199,7 +205,7 @@ private external fun wasmEnsurePopupCaptureListenersInstalled(
     "}")
 private external fun wasmAttachBasicListeners(
     peer: JsAny,
-    onClick: (Int, Boolean) -> Boolean,
+    onClick: (Int, Boolean) -> Unit,
     onFocus: (Boolean) -> Unit,
     onBlur: (Boolean) -> Unit,
     onDblClick: () -> Unit,
@@ -208,22 +214,26 @@ private external fun wasmAttachBasicListeners(
     onInput: (String, Boolean) -> Unit,
     onChange: (String, Boolean) -> Unit,
     onCancel: () -> Unit,
-    onWheel: (Float, Float, Float, Float) -> Unit,
+    onWheel: (Float, Float, Float, Float) -> Boolean,
     onLoad: () -> Unit,
     onError: () -> Unit,
     onScroll: (Double, Double, Int, Int, Int, Int) -> Unit
 )
 
-@JsFun("(peer, hasContextMenuListener, onContextMenu, onPointerDown, onPointerMove, onPointerUp, onKeyDown, onKeyUp) => { " +
+@JsFun("(peer, hasContextMenuListener, onContextMenu, onLongPressContextMenu, onPointerDown, onPointerMove, onPointerUp, onKeyDown, onKeyUp) => { " +
     "const ptr = (ev, defBtn, cb) => { " +
-    "  cb(ev.clientX || 0, ev.clientY || 0, typeof ev.button === 'number' ? ev.button : defBtn, ev.buttons || 0, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey); " +
+    "  if (cb(ev.clientX || 0, ev.clientY || 0, typeof ev.button === 'number' ? ev.button : defBtn, ev.buttons || 0, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey) && ev && typeof ev.stopPropagation === 'function') { " +
+    "    ev.stopPropagation(); " +
+    "  } " +
     "}; " +
     "const isEditable = (el) => { " +
     "  if (!el || !el.tagName) return false; " +
     "  if (el.isContentEditable) return true; " +
     "  const tag = String(el.tagName).toLowerCase(); " +
-    "  if (tag === 'textarea' || tag === 'select') return true; " +
+    "  if (tag === 'textarea') return !el.readOnly && !el.disabled; " +
+    "  if (tag === 'select') return !el.disabled; " +
     "  if (tag === 'input') { " +
+    "    if (el.readOnly || el.disabled) return false; " +
     "    const t = String(el.getAttribute('type') || el.type || 'text').toLowerCase(); " +
     "    return t !== 'range' && t !== 'button' && t !== 'checkbox' && t !== 'radio' && t !== 'submit' && t !== 'reset' && t !== 'file' && t !== 'color' && t !== 'image'; " +
     "  } " +
@@ -234,8 +244,7 @@ private external fun wasmAttachBasicListeners(
     "peer.addEventListener('contextmenu', (ev) => { " +
     "  if (!peer.disabled && hasContextMenuListener()) { " +
     "    if (typeof ev.preventDefault === 'function') ev.preventDefault(); " +
-    "    if (typeof ev.stopPropagation === 'function') ev.stopPropagation(); " +
-    "    if (lpFired) { lpFired = false; } else { onContextMenu(ev.clientX || 0, ev.clientY || 0); } " +
+    "    if (lpFired) { lpFired = false; if (typeof ev.stopPropagation === 'function') ev.stopPropagation(); } else { ptr(ev, 2, onContextMenu); } " +
     "  } " +
     "}); " +
     "peer.addEventListener('touchstart', (ev) => { " +
@@ -244,7 +253,7 @@ private external fun wasmAttachBasicListeners(
     "    startX = ev.touches[0].clientX || 0; startY = ev.touches[0].clientY || 0; " +
     "    lpTimer = window.setTimeout(() => { " +
     "      lpTimer = null; " +
-    "      if (!peer.disabled && hasContextMenuListener()) { lpFired = true; onContextMenu(startX | 0, startY | 0); } " +
+    "      if (!peer.disabled && hasContextMenuListener()) { lpFired = true; onLongPressContextMenu(startX, startY); } " +
     "    }, 500); " +
     "  } " +
     "}); " +
@@ -276,20 +285,23 @@ private external fun wasmAttachBasicListeners(
     "    win.__genericUiNextKeyEventId = eid; " +
     "    try { if (ev) ev.__genericUiKeyEventId = eid; } catch (_e) {} " +
     "  } " +
-    "  cb(eid, k, c, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey, !!ev.repeat, ed); " +
+    "  const flags = cb(eid, k, c, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey, !!ev.repeat, ed) | 0; " +
+    "  if ((flags & 2) !== 0 && ev && typeof ev.preventDefault === 'function') ev.preventDefault(); " +
+    "  if ((flags & 1) !== 0 && ev && typeof ev.stopPropagation === 'function') ev.stopPropagation(); " +
     "}; " +
-    "peer.addEventListener('keydown', (ev) => { if (peer.tagName && String(peer.tagName).toLowerCase() === 'genericui:window') ev.__genericUiHandledByWindowPeer = true; key(ev, onKeyDown); }); " +
+    "peer.addEventListener('keydown', (ev) => { if (ev && ev.__genericUiShortcutConsumed) return; if (peer.tagName && String(peer.tagName).toLowerCase() === 'genericui:window') ev.__genericUiHandledByWindowPeer = true; key(ev, onKeyDown); }); " +
     "peer.addEventListener('keyup', (ev) => { if (peer.tagName && String(peer.tagName).toLowerCase() === 'genericui:window') ev.__genericUiHandledByWindowPeer = true; key(ev, onKeyUp); }); " +
     "}")
 private external fun wasmAttachInputListeners(
     peer: JsAny,
     hasContextMenuListener: () -> Boolean,
-    onContextMenu: (Int, Int) -> Unit,
-    onPointerDown: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Unit,
-    onPointerMove: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Unit,
-    onPointerUp: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Unit,
-    onKeyDown: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
-    onKeyUp: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit
+    onContextMenu: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Boolean,
+    onLongPressContextMenu: (Float, Float) -> Unit,
+    onPointerDown: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Boolean,
+    onPointerMove: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Boolean,
+    onPointerUp: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Boolean,
+    onKeyDown: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Int,
+    onKeyUp: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Int
 )
 
 @JsFun("(onResize) => { " +
@@ -492,8 +504,8 @@ private external fun wasmClearIntervalId(id: Int): Boolean
 @JsFun("(peer, id) => { peer.id = id; }")
 private external fun wasmSetId(peer: JsAny, id: String)
 
-@JsFun("(peer, cls) => { peer.className = cls; }")
-private external fun wasmSetClassName(peer: JsAny, cls: String)
+@JsFun("(peer, cls, isSvg) => { if (isSvg) peer.setAttribute('class', cls); else peer.className = cls; }")
+private external fun wasmSetClassName(peer: JsAny, cls: String, isSvg: Boolean)
 
 @JsFun("(peer, prop, val, priority) => { peer.style.setProperty(prop, val, priority); }")
 private external fun wasmSetStyle(peer: JsAny, prop: String, value: String, priority: String)
@@ -913,9 +925,10 @@ private external fun wasmEnsureGlobalWindowPointerDragBridge(
     onUp: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Unit
 )
 
-@JsFun("(onKeyDown, onKeyUp) => { " +
+@JsFun("(onShortcutKeyDown, onKeyDown, onKeyUp) => { " +
     "try { " +
     "  const win = typeof window !== 'undefined' ? window : null; if (!win) return; " +
+    "  win.__genericUiShortcutKeyDownCb = onShortcutKeyDown; " +
     "  win.__genericUiWindowKeyDownCb = onKeyDown; " +
     "  win.__genericUiWindowKeyUpCb = onKeyUp; " +
     "  if (win.__genericUiWindowKeysInstalled) return; " +
@@ -924,10 +937,12 @@ private external fun wasmEnsureGlobalWindowPointerDragBridge(
     "    if (!el || !el.tagName) return false; " +
     "    if (el.isContentEditable) return true; " +
     "    const tag = String(el.tagName).toLowerCase(); " +
-    "    if (tag === 'textarea' || tag === 'select') return true; " +
+    "    if (tag === 'textarea') return !el.readOnly && !el.disabled; " +
+    "    if (tag === 'select') return !el.disabled; " +
     "    if (tag === 'input') { " +
+    "      if (el.readOnly || el.disabled) return false; " +
     "      const t = String(el.getAttribute('type') || el.type || 'text').toLowerCase(); " +
-    "      return t !== 'range' && t !== 'button' && t !== 'checkbox' && t !== 'radio'; " +
+    "      return t !== 'range' && t !== 'button' && t !== 'checkbox' && t !== 'radio' && t !== 'submit' && t !== 'reset' && t !== 'file' && t !== 'color' && t !== 'image'; " +
     "    } " +
     "    return false; " +
     "  }; " +
@@ -939,13 +954,8 @@ private external fun wasmEnsureGlobalWindowPointerDragBridge(
     "    } " +
     "    return false; " +
     "  }; " +
-    "  const isMediaPlayerKey = (ev) => { " +
-    "    if (ev.ctrlKey || ev.altKey || ev.metaKey) return false; " +
-    "    const k = String(ev.key || ''); const c = String(ev.code || ''); " +
-    "    return k === ' ' || c === 'Space' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'ArrowUp' || k === 'ArrowDown'; " +
-    "  }; " +
     "  const emit = (ev, cb) => { " +
-    "    if (typeof cb !== 'function') return; " +
+    "    if (typeof cb !== 'function') return 0; " +
     "    const k = typeof ev.key === 'string' ? ev.key : ''; " +
     "    const c = typeof ev.code === 'string' ? ev.code : k; " +
     "    const ed = isEditableTarget(ev ? ev.target : null) || (typeof document !== 'undefined' && isEditableTarget(document.activeElement)); " +
@@ -956,23 +966,32 @@ private external fun wasmEnsureGlobalWindowPointerDragBridge(
     "      win.__genericUiNextKeyEventId = eid; " +
     "      try { if (ev) ev.__genericUiKeyEventId = eid; } catch (_e) {} " +
     "    } " +
-    "    cb(eid, k, c, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey, !!ev.repeat, ed); " +
+    "    return cb(eid, k, c, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey, !!ev.repeat, ed) | 0; " +
     "  }; " +
     "  win.addEventListener('keydown', (ev) => { " +
-    "    if (isModalActive() || isEditableTarget(ev.target)) return; " +
-    "    if (isMediaPlayerKey(ev) && typeof ev.preventDefault === 'function') ev.preventDefault(); " +
+    "    if (isModalActive()) return; " +
+    "    const flags = emit(ev, win.__genericUiShortcutKeyDownCb); " +
+    "    if ((flags & 2) !== 0 && typeof ev.preventDefault === 'function') ev.preventDefault(); " +
+    "    if ((flags & 1) !== 0) { " +
+    "      ev.__genericUiShortcutConsumed = true; " +
+    "      if (typeof ev.stopPropagation === 'function') ev.stopPropagation(); " +
+    "    } " +
     "  }, true); " +
     "  win.addEventListener('keydown', (ev) => { " +
-    "    if (ev.__genericUiHandledByWindowPeer || isModalActive() || isEditableTarget(ev.target)) return; " +
-    "    emit(ev, win.__genericUiWindowKeyDownCb); " +
+    "    const activeEd = typeof document !== 'undefined' && isEditableTarget(document.activeElement); " +
+    "    if (ev.__genericUiShortcutConsumed || ev.__genericUiHandledByWindowPeer || isModalActive() || isEditableTarget(ev.target) || activeEd) return; " +
+    "    const flags = emit(ev, win.__genericUiWindowKeyDownCb); " +
+    "    if ((flags & 2) !== 0 && typeof ev.preventDefault === 'function') ev.preventDefault(); " +
     "  }, false); " +
     "  win.addEventListener('keyup', (ev) => { " +
-    "    if (ev.__genericUiHandledByWindowPeer || isModalActive() || isEditableTarget(ev.target)) return; " +
+    "    const activeEd = typeof document !== 'undefined' && isEditableTarget(document.activeElement); " +
+    "    if (ev.__genericUiHandledByWindowPeer || isModalActive() || isEditableTarget(ev.target) || activeEd) return; " +
     "    emit(ev, win.__genericUiWindowKeyUpCb); " +
     "  }, false); " +
     "} catch (_e) {} }")
 private external fun wasmRegisterWindowKeyEvents(
-    onKeyDown: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onShortcutKeyDown: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Int,
+    onKeyDown: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Int,
     onKeyUp: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit
 )
 
@@ -1143,10 +1162,10 @@ private external fun wasmTriggerClick(peer: JsAny): Boolean
 @JsFun("(msg) => { if (typeof window.alert === 'function') window.alert(msg); }")
 private external fun wasmAlert(msg: String)
 
-@JsFun("(msg) => { return typeof window.confirm === 'function' ? !!window.confirm(msg) : true; }")
+@JsFun("(msg) => { try { return typeof window !== 'undefined' && typeof window.confirm === 'function' ? !!window.confirm(msg) : false; } catch (_e) { return false; } }")
 private external fun wasmConfirm(msg: String): Boolean
 
-@JsFun("(msg, defVal) => { if (typeof window.prompt !== 'function') return defVal; const r = window.prompt(msg, defVal); return r === null || r === undefined ? null : String(r); }")
+@JsFun("(msg, defVal) => { try { if (typeof window === 'undefined' || typeof window.prompt !== 'function') return null; const r = window.prompt(msg, defVal); return r === null || r === undefined ? null : String(r); } catch (_e) { return null; } }")
 private external fun wasmPrompt(msg: String, defVal: String): String?
 
 @JsFun("() => { try { return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined' && window.localStorage !== null; } catch (e) { return false; } }")
@@ -1542,6 +1561,7 @@ private external fun wasmTriggerBrowserFileDownload(
 ): Boolean
 
 actual object WebBrowserDomBridge {
+    private val ACTIVE_ELEMENT_EDITABLE_TOKEN: Any = Any()
     private var nextPeerId: Int = 1
     private val peerById = HashMap<Int, WebDomElement>()
     private var popupCaptureInstalled: Boolean = false
@@ -1559,13 +1579,17 @@ actual object WebBrowserDomBridge {
         isRepeat: Boolean,
         isTargetTextInput: Boolean
     ): KeyEvent {
-        com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = isTargetTextInput
+        com.nexustools.genericui.event.InputFocusManager.setEditableInputFocused(
+            isTargetTextInput,
+            ACTIVE_ELEMENT_EDITABLE_TOKEN
+        )
         val existing = lastDomKeyEvent
         if (eventId > 0 && eventId == lastDomKeyEventId && existing != null) {
             return existing
         }
+        val normalizedKey = KeyEvent.normalizeKeyName(key).ifEmpty { key }
         val created = KeyEvent(
-            key = key,
+            key = normalizedKey,
             code = code,
             shiftKey = shiftKey,
             ctrlKey = ctrlKey,
@@ -1603,7 +1627,7 @@ actual object WebBrowserDomBridge {
 
     actual fun createPeer(element: WebDomElement) {
         if (!isBrowserEnvironment) return
-        val peer = wasmCreateElement(element.tagName)
+        val peer = wasmCreateElement(element.tagName, element.isSvgNamespace)
         val pid = nextPeerId++
         peerById[pid] = element
         wasmSetPeerId(peer, pid)
@@ -1624,12 +1648,7 @@ actual object WebBrowserDomBridge {
                         model.enumClasses.contains("modal")
                     if (!isModalContainer || isDirectTarget || originModel === model) {
                         model.dispatchFromBrowser("click", originModel)
-                        model.hasActiveClickListener()
-                    } else {
-                        false
                     }
-                } else {
-                    false
                 }
             },
             onFocus = { isEditable ->
@@ -1637,14 +1656,14 @@ actual object WebBrowserDomBridge {
                     wasmForceBlurElement(peer)
                 } else {
                     if (isEditable) {
-                        com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = true
+                        com.nexustools.genericui.event.InputFocusManager.setEditableInputFocused(true, model)
                     }
                     model.dispatchFromBrowser("focus", null)
                 }
             },
             onBlur = { isEditable ->
                 if (isEditable) {
-                    com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = false
+                    com.nexustools.genericui.event.InputFocusManager.setEditableInputFocused(false, model)
                 }
                 model.dispatchFromBrowser("blur", null)
             },
@@ -1681,7 +1700,9 @@ actual object WebBrowserDomBridge {
                 model.dispatchFromBrowser("cancel", null)
             },
             onWheel = { dx, dy, cx, cy ->
-                model.dispatchFromBrowser("wheel", WheelEvent(dx, dy, cx, cy))
+                val we = WheelEvent(dx, dy, cx, cy)
+                model.dispatchFromBrowser("wheel", we)
+                we.isPropagationStopped
             },
             onLoad = {
                 model.dispatchFromBrowser("load", null)
@@ -1697,9 +1718,18 @@ actual object WebBrowserDomBridge {
         wasmAttachInputListeners(
             peer = peer,
             hasContextMenuListener = { "contextmenu" in model.eventListeners },
-            onContextMenu = { cx, cy ->
+            onContextMenu = { x, y, btn, btns, shift, ctrl, alt, meta ->
                 if (!model.disabled && "contextmenu" in model.eventListeners) {
-                    model.dispatchEvent("contextmenu", "$cx,$cy")
+                    val pe = PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
+                    model.dispatchFromBrowser("contextmenu", pe)
+                    pe.isPropagationStopped
+                } else {
+                    false
+                }
+            },
+            onLongPressContextMenu = { lx, ly ->
+                if (!model.disabled && "contextmenu" in model.eventListeners) {
+                    model.dispatchEvent("contextmenu", PointerEvent(x = lx, y = ly, button = 2))
                 }
             },
             onPointerDown = { x, y, btn, btns, shift, ctrl, alt, meta ->
@@ -1720,26 +1750,29 @@ actual object WebBrowserDomBridge {
                             }
                         }
                     )
-                    model.dispatchFromBrowser(
-                        "pointerdown",
-                        PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
-                    )
+                    val pe = PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
+                    model.dispatchFromBrowser("pointerdown", pe)
+                    pe.isPropagationStopped
+                } else {
+                    false
                 }
             },
             onPointerMove = { x, y, btn, btns, shift, ctrl, alt, meta ->
                 if (!model.disabled) {
-                    model.dispatchFromBrowser(
-                        "pointermove",
-                        PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
-                    )
+                    val pe = PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
+                    model.dispatchFromBrowser("pointermove", pe)
+                    pe.isPropagationStopped
+                } else {
+                    false
                 }
             },
             onPointerUp = { x, y, btn, btns, shift, ctrl, alt, meta ->
                 if (!model.disabled) {
-                    model.dispatchFromBrowser(
-                        "pointerup",
-                        PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
-                    )
+                    val pe = PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
+                    model.dispatchFromBrowser("pointerup", pe)
+                    pe.isPropagationStopped
+                } else {
+                    false
                 }
             },
             onKeyDown = { eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable ->
@@ -1749,13 +1782,20 @@ actual object WebBrowserDomBridge {
                         (model.ownerNativeImpl as? WebBaseNativeImpl)?.hasKeyDownListener() == true ||
                         model.eventListeners["keydown"]?.isNotEmpty() == true
                     if (hasListener) {
-                        model.dispatchFromBrowser(
-                            "keydown",
-                            toKeyEvent(eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable)
-                        )
+                        val ke = toKeyEvent(eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable)
+                        model.dispatchFromBrowser("keydown", ke)
+                        val stopBit = if (ke.isPropagationStopped) 1 else 0
+                        val preventBit = if (shouldPreventDefaultBrowserKeyEvent(ke)) 2 else 0
+                        stopBit or preventBit
                     } else {
-                        com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = isEditable
+                        com.nexustools.genericui.event.InputFocusManager.setEditableInputFocused(
+                            isEditable,
+                            ACTIVE_ELEMENT_EDITABLE_TOKEN
+                        )
+                        0
                     }
+                } else {
+                    0
                 }
             },
             onKeyUp = { eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable ->
@@ -1765,13 +1805,18 @@ actual object WebBrowserDomBridge {
                         (model.ownerNativeImpl as? WebBaseNativeImpl)?.hasKeyUpListener() == true ||
                         model.eventListeners["keyup"]?.isNotEmpty() == true
                     if (hasListener) {
-                        model.dispatchFromBrowser(
-                            "keyup",
-                            toKeyEvent(eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable)
-                        )
+                        val ke = toKeyEvent(eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable)
+                        model.dispatchFromBrowser("keyup", ke)
+                        if (ke.isPropagationStopped) 1 else 0
                     } else {
-                        com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = isEditable
+                        com.nexustools.genericui.event.InputFocusManager.setEditableInputFocused(
+                            isEditable,
+                            ACTIVE_ELEMENT_EDITABLE_TOKEN
+                        )
+                        0
                     }
+                } else {
+                    0
                 }
             }
         )
@@ -1837,7 +1882,7 @@ actual object WebBrowserDomBridge {
 
     actual fun syncClassName(element: WebDomElement, className: String) {
         val peer = element.browserPeer as? JsAny ?: return
-        wasmSetClassName(peer, element.getEffectiveDomClassName())
+        wasmSetClassName(peer, element.getEffectiveDomClassName(), element.isSvgNamespace)
     }
 
     actual fun syncStyle(element: WebDomElement, property: String, value: String?, important: Boolean) {
@@ -2149,10 +2194,10 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun showConfirm(message: String): Boolean =
-        if (isBrowserEnvironment) wasmConfirm(message) else true
+        if (isBrowserEnvironment) wasmConfirm(message) else false
 
     actual fun showPrompt(message: String, defaultValue: String): String? =
-        if (isBrowserEnvironment) wasmPrompt(message, defaultValue) else defaultValue
+        if (isBrowserEnvironment) wasmPrompt(message, defaultValue) else null
 
     actual val hasLocalStorage: Boolean
         get() = isBrowserEnvironment && wasmHasLocalStorage()
@@ -2165,8 +2210,15 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun localStorageSetItem(key: String, value: String): Boolean {
-        headlessLocalStorage[key] = value
-        return if (hasLocalStorage) wasmLocalStorageSetItem(key, value) else true
+        if (!hasLocalStorage) {
+            headlessLocalStorage[key] = value
+            return true
+        }
+        val stored = wasmLocalStorageSetItem(key, value)
+        if (stored) {
+            headlessLocalStorage[key] = value
+        }
+        return stored
     }
 
     actual fun localStorageRemoveItem(key: String): Boolean {
@@ -2209,8 +2261,16 @@ actual object WebBrowserDomBridge {
     private var headlessLocationSearch: String? = null
     private val headlessPopStateListeners = mutableListOf<(String, Int?, String?) -> Unit>()
 
+    actual fun resetSimulatedHistoryState() {
+        headlessHistoryEntries.clear()
+        headlessHistoryCursor = -1
+        headlessCurrentHash = ""
+        headlessLocationSearch = null
+        headlessPopStateListeners.clear()
+    }
+
     actual fun getLocationHash(): String {
-        if (!isBrowserEnvironment) return headlessCurrentHash
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) return headlessCurrentHash
         return wasmGetLocationHash()
     }
 
@@ -2227,7 +2287,7 @@ actual object WebBrowserDomBridge {
     actual fun setLocationHash(hash: String) {
         val clean = hash.removePrefix("#")
         headlessCurrentHash = clean
-        if (!isBrowserEnvironment) {
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) {
             val state = getCurrentHistoryState()
             for (listener in headlessPopStateListeners.toList()) {
                 listener(clean, state.first, state.second)
@@ -2245,7 +2305,7 @@ actual object WebBrowserDomBridge {
         }
         headlessHistoryEntries.add(Triple(clean, historyIndex, stateJson))
         headlessHistoryCursor = headlessHistoryEntries.lastIndex
-        if (!isBrowserEnvironment) return
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) return
         wasmHistoryPushState(
             routeHash = clean,
             historyIndex = historyIndex,
@@ -2264,7 +2324,7 @@ actual object WebBrowserDomBridge {
             headlessHistoryEntries.add(Triple(clean, historyIndex, stateJson))
             headlessHistoryCursor = headlessHistoryEntries.lastIndex
         }
-        if (!isBrowserEnvironment) return
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) return
         wasmHistoryReplaceState(
             routeHash = clean,
             historyIndex = historyIndex,
@@ -2275,7 +2335,7 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun historyBack(): Boolean {
-        if (!isBrowserEnvironment) {
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) {
             if (headlessHistoryCursor <= 0) return false
             headlessHistoryCursor -= 1
             val entry = headlessHistoryEntries[headlessHistoryCursor]
@@ -2289,7 +2349,7 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun historyForward(): Boolean {
-        if (!isBrowserEnvironment) {
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) {
             if (headlessHistoryCursor + 1 >= headlessHistoryEntries.size) return false
             headlessHistoryCursor += 1
             val entry = headlessHistoryEntries[headlessHistoryCursor]
@@ -2303,7 +2363,7 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun getCurrentHistoryState(): Pair<Int?, String?> {
-        if (!isBrowserEnvironment) {
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) {
             val entry = headlessHistoryEntries.getOrNull(headlessHistoryCursor) ?: return null to null
             return entry.second to entry.third
         }
@@ -2318,7 +2378,7 @@ actual object WebBrowserDomBridge {
 
     actual fun registerPopStateListener(onPopState: (routeHash: String, historyIndex: Int?, stateJson: String?) -> Unit) {
         headlessPopStateListeners.add(onPopState)
-        if (!isBrowserEnvironment) return
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) return
         wasmRegisterPopStateListener { route, hasIdx, idx, hasJson, json ->
             headlessCurrentHash = route
             onPopState(
@@ -2674,12 +2734,24 @@ actual object WebBrowserDomBridge {
 
     actual fun registerWindowKeyEvents(
         onKeyDown: (com.nexustools.genericui.event.KeyEvent) -> Unit,
-        onKeyUp: (com.nexustools.genericui.event.KeyEvent) -> Unit
+        onKeyUp: (com.nexustools.genericui.event.KeyEvent) -> Unit,
+        onShortcutKeyDown: ((com.nexustools.genericui.event.KeyEvent) -> Boolean)?
     ) {
         if (!isBrowserEnvironment) return
         wasmRegisterWindowKeyEvents(
+            onShortcutKeyDown = { eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable ->
+                val ke = toKeyEvent(eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable)
+                val consumed = onShortcutKeyDown?.invoke(ke) ?: false
+                val stopBit = if (consumed || ke.isPropagationStopped) 1 else 0
+                val preventBit = if (consumed || shouldPreventDefaultBrowserKeyEvent(ke)) 2 else 0
+                stopBit or preventBit
+            },
             onKeyDown = { eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable ->
-                onKeyDown(toKeyEvent(eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable))
+                val ke = toKeyEvent(eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable)
+                onKeyDown(ke)
+                val stopBit = if (ke.isPropagationStopped) 1 else 0
+                val preventBit = if (shouldPreventDefaultBrowserKeyEvent(ke)) 2 else 0
+                stopBit or preventBit
             },
             onKeyUp = { eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable ->
                 onKeyUp(toKeyEvent(eventId, key, code, shift, ctrl, alt, meta, repeat, isEditable))
@@ -2876,6 +2948,295 @@ actual object WebBrowserDomBridge {
         }
         wasmWriteClipboardText(text) {
             onComplete()
+        }
+    }
+
+    actual fun currentEpochMillis(): Long = wasmDateNow().toLong()
+
+    actual val hasIndexedDb: Boolean
+        get() = isBrowserEnvironment && wasmHasIndexedDb()
+
+    private fun bytesToJsUint8Array(bytes: ByteArray): JsAny =
+        wasmBytesToUint8Array(bytes.size) { idx -> bytes[idx].toInt() and 0xFF }
+
+    private fun jsBufferLikeToByteArray(raw: JsAny): ByteArray? {
+        val len = wasmBufferLikeLength(raw)
+        if (len < 0) return null
+        val out = ByteArray(len)
+        if (len > 0) {
+            wasmCopyBufferLikeBytes(raw) { idx, byteVal ->
+                out[idx] = (byteVal and 0xFF).toByte()
+            }
+        }
+        return out
+    }
+
+    actual fun ensureUserDirBrowserIndexedDb(
+        dbName: String,
+        onHydratedEntry: (storeName: String, key: String, bytes: ByteArray) -> Unit
+    ): Boolean {
+        if (!hasIndexedDb) return false
+        return wasmEnsureUserDirIdb(dbName) { storeName, key, rawVal ->
+            val bytes = jsBufferLikeToByteArray(rawVal)
+            if (bytes != null) {
+                onHydratedEntry(storeName, key, bytes)
+            }
+        }
+    }
+
+    actual fun hasUserDirBrowserError(dbName: String): Boolean =
+        if (hasIndexedDb) wasmHasUserDirIdbError(dbName) else false
+
+    actual fun enqueueUserDirBrowserPut(dbName: String, storeName: String, key: String, bytes: ByteArray): Boolean {
+        if (!hasIndexedDb) return false
+        val u8 = bytesToJsUint8Array(bytes)
+        return wasmEnqueueUserDirPut(dbName, storeName, key, u8)
+    }
+
+    actual fun enqueueUserDirBrowserDelete(dbName: String, storeName: String, key: String): Boolean =
+        if (hasIndexedDb) wasmEnqueueUserDirDelete(dbName, storeName, key) else false
+
+    actual fun enqueueUserDirBrowserClear(dbName: String, storeName: String): Boolean =
+        if (hasIndexedDb) wasmEnqueueUserDirClear(dbName, storeName) else false
+
+    private suspend fun openIdbDatabase(dbName: String, ensureStore: String = "", requestedVersion: Int = 1): JsAny =
+        suspendCancellableCoroutine { cont ->
+            wasmOpenIdbDatabase(
+                dbName = dbName,
+                storeToEnsure = ensureStore,
+                minVer = requestedVersion.coerceAtLeast(1),
+                onReady = { db ->
+                    if (cont.isActive) cont.resume(db)
+                },
+                onFail = { msg ->
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                }
+            )
+        }
+
+    actual suspend fun browserIdbDatabaseEnsureTable(
+        indexedDbName: String,
+        storeName: String,
+        version: Int
+    ): Boolean {
+        val db = openIdbDatabase(indexedDbName, ensureStore = storeName, requestedVersion = version)
+        wasmCloseIdbDatabase(db)
+        return true
+    }
+
+    actual suspend fun browserIdbDatabasePutRecord(
+        indexedDbName: String,
+        storeName: String,
+        key: String,
+        encodedRecord: ByteArray
+    ): Boolean {
+        val db = openIdbDatabase(indexedDbName, ensureStore = storeName)
+        val u8 = bytesToJsUint8Array(encodedRecord)
+        return try {
+            suspendCancellableCoroutine { cont ->
+                wasmIdbPutRecord(
+                    db = db,
+                    storeName = storeName,
+                    key = key,
+                    u8 = u8,
+                    onDone = { if (cont.isActive) cont.resume(true) },
+                    onFail = { msg ->
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                    }
+                )
+            }
+        } finally {
+            wasmCloseIdbDatabase(db)
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseGetRecord(
+        indexedDbName: String,
+        storeName: String,
+        key: String
+    ): ByteArray? {
+        val db = openIdbDatabase(indexedDbName)
+        return try {
+            if (!wasmIdbHasStore(db, storeName)) {
+                return null
+            }
+            suspendCancellableCoroutine { cont ->
+                wasmIdbGetRecord(
+                    db = db,
+                    storeName = storeName,
+                    key = key,
+                    onDone = { found, raw ->
+                        if (cont.isActive) {
+                            cont.resume(if (found) jsBufferLikeToByteArray(raw) else null)
+                        }
+                    },
+                    onFail = { msg ->
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                    }
+                )
+            }
+        } finally {
+            wasmCloseIdbDatabase(db)
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseGetAllRecords(
+        indexedDbName: String,
+        storeName: String
+    ): List<ByteArray> {
+        val db = openIdbDatabase(indexedDbName)
+        return try {
+            if (!wasmIdbHasStore(db, storeName)) {
+                return emptyList()
+            }
+            suspendCancellableCoroutine { cont ->
+                wasmIdbGetAllRecords(
+                    db = db,
+                    storeName = storeName,
+                    onDone = { arr ->
+                        val len = wasmJsArrayLength(arr)
+                        val out = ArrayList<ByteArray>(len)
+                        for (i in 0 until len) {
+                            val item = wasmJsArrayItem(arr, i) ?: continue
+                            jsBufferLikeToByteArray(item)?.let { out.add(it) }
+                        }
+                        if (cont.isActive) cont.resume(out)
+                    },
+                    onFail = { msg ->
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                    }
+                )
+            }
+        } finally {
+            wasmCloseIdbDatabase(db)
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseDeleteRecord(
+        indexedDbName: String,
+        storeName: String,
+        key: String
+    ): Boolean {
+        val db = openIdbDatabase(indexedDbName)
+        return try {
+            if (!wasmIdbHasStore(db, storeName)) {
+                return false
+            }
+            suspendCancellableCoroutine { cont ->
+                wasmIdbDeleteRecord(
+                    db = db,
+                    storeName = storeName,
+                    key = key,
+                    onDone = { removed ->
+                        if (cont.isActive) cont.resume(removed)
+                    },
+                    onFail = { msg ->
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                    }
+                )
+            }
+        } finally {
+            wasmCloseIdbDatabase(db)
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseKeys(
+        indexedDbName: String,
+        storeName: String,
+        prefix: String
+    ): List<String> {
+        val db = openIdbDatabase(indexedDbName)
+        return try {
+            if (!wasmIdbHasStore(db, storeName)) {
+                return emptyList()
+            }
+            suspendCancellableCoroutine { cont ->
+                wasmIdbGetAllKeys(
+                    db = db,
+                    storeName = storeName,
+                    onDone = { arr ->
+                        val len = wasmJsArrayLength(arr)
+                        val out = ArrayList<String>(len)
+                        for (i in 0 until len) {
+                            val k = wasmJsArrayStringItem(arr, i) ?: continue
+                            if (prefix.isEmpty() || k.startsWith(prefix)) {
+                                out.add(k)
+                            }
+                        }
+                        if (cont.isActive) cont.resume(out)
+                    },
+                    onFail = { msg ->
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                    }
+                )
+            }
+        } finally {
+            wasmCloseIdbDatabase(db)
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseClearTable(
+        indexedDbName: String,
+        storeName: String
+    ): Int {
+        val db = openIdbDatabase(indexedDbName)
+        return try {
+            if (!wasmIdbHasStore(db, storeName)) {
+                return 0
+            }
+            suspendCancellableCoroutine { cont ->
+                wasmIdbClearTable(
+                    db = db,
+                    storeName = storeName,
+                    onDone = { count ->
+                        if (cont.isActive) cont.resume(count)
+                    },
+                    onFail = { msg ->
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                    }
+                )
+            }
+        } finally {
+            wasmCloseIdbDatabase(db)
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseDropTable(
+        indexedDbName: String,
+        storeName: String
+    ): Boolean {
+        val db = openIdbDatabase(indexedDbName)
+        if (!wasmIdbHasStore(db, storeName)) {
+            wasmCloseIdbDatabase(db)
+            return false
+        }
+        val nextVer = wasmIdbVersion(db) + 1
+        wasmCloseIdbDatabase(db)
+        return suspendCancellableCoroutine { cont ->
+            wasmIdbDropTable(
+                dbName = indexedDbName,
+                storeName = storeName,
+                nextVer = nextVer,
+                onDone = { dropped ->
+                    if (cont.isActive) cont.resume(dropped)
+                },
+                onFail = { msg ->
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                }
+            )
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseTables(indexedDbName: String): List<String> {
+        val db = openIdbDatabase(indexedDbName)
+        return try {
+            val out = ArrayList<String>()
+            wasmIdbListTableStores(db) { name ->
+                out.add(name)
+            }
+            out
+        } finally {
+            wasmCloseIdbDatabase(db)
         }
     }
 }
@@ -3126,3 +3487,265 @@ private external fun wasmReadClipboardText(callback: (Boolean, String) -> Unit)
     "} catch (_e) { onDone(); } " +
     "}")
 private external fun wasmWriteClipboardText(text: String, onDone: () -> Unit)
+
+@JsFun("() => Date.now()")
+private external fun wasmDateNow(): Double
+
+@JsFun("() => typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined' && window.indexedDB !== null && typeof window.indexedDB.open === 'function'")
+private external fun wasmHasIndexedDb(): Boolean
+
+@JsFun("(len, getByteAt) => { const u8 = new Uint8Array(len); for (let i = 0; i < len; i++) u8[i] = getByteAt(i) & 0xFF; return u8; }")
+private external fun wasmBytesToUint8Array(len: Int, getByteAt: (Int) -> Int): JsAny
+
+@JsFun("(raw) => { if (!raw) return -1; if (raw instanceof Uint8Array) return raw.length | 0; if (raw instanceof ArrayBuffer) return raw.byteLength | 0; if (raw.buffer instanceof ArrayBuffer && typeof raw.byteLength === 'number') return raw.byteLength | 0; return -1; }")
+private external fun wasmBufferLikeLength(raw: JsAny): Int
+
+@JsFun("(raw, onByte) => { let u8 = null; if (raw instanceof Uint8Array) u8 = raw; else if (raw instanceof ArrayBuffer) u8 = new Uint8Array(raw); else if (raw && raw.buffer instanceof ArrayBuffer && typeof raw.byteLength === 'number') u8 = new Uint8Array(raw.buffer, raw.byteOffset || 0, raw.byteLength); if (!u8) return; for (let i = 0; i < u8.length; i++) onByte(i, u8[i] & 0xFF); }")
+private external fun wasmCopyBufferLikeBytes(raw: JsAny, onByte: (Int, Int) -> Unit)
+
+@JsFun("(dbName, hydrateCb) => { " +
+    "try { " +
+    "  const g = typeof window !== 'undefined' ? window : globalThis; " +
+    "  if (!g.__genericUiUserDirIdbState) g.__genericUiUserDirIdbState = {}; " +
+    "  const reg = g.__genericUiUserDirIdbState; " +
+    "  if (reg[dbName]) return !reg[dbName].failed; " +
+    "  const entry = { db: null, failed: false, queue: [], opening: true }; " +
+    "  reg[dbName] = entry; " +
+    "  const flushQueue = () => { " +
+    "    if (!entry.db || entry.failed) return; " +
+    "    while (entry.queue.length > 0) { " +
+    "      const op = entry.queue.shift(); " +
+    "      try { op(entry.db); } catch (_err) { entry.failed = true; break; } " +
+    "    } " +
+    "  }; " +
+    "  const req = window.indexedDB.open(dbName, 1); " +
+    "  req.onupgradeneeded = () => { " +
+    "    const db = req.result; " +
+    "    if (!db.objectStoreNames.contains('config')) db.createObjectStore('config'); " +
+    "    if (!db.objectStoreNames.contains('cache')) db.createObjectStore('cache'); " +
+    "  }; " +
+    "  req.onsuccess = () => { " +
+    "    entry.db = req.result; entry.opening = false; " +
+    "    try { " +
+    "      const stores = ['config', 'cache']; " +
+    "      const tx = entry.db.transaction(stores, 'readonly'); " +
+    "      for (let s = 0; s < stores.length; s++) { " +
+    "        const sn = stores[s]; " +
+    "        if (!entry.db.objectStoreNames.contains(sn)) continue; " +
+    "        const curReq = tx.objectStore(sn).openCursor(); " +
+    "        curReq.onsuccess = () => { " +
+    "          const cur = curReq.result; " +
+    "          if (cur) { if (cur.value) hydrateCb(sn, String(cur.key), cur.value); cur.continue(); } " +
+    "        }; " +
+    "      } " +
+    "    } catch (_hErr) {} " +
+    "    flushQueue(); " +
+    "  }; " +
+    "  req.onerror = () => { entry.opening = false; entry.failed = true; }; " +
+    "  req.onblocked = () => { entry.opening = false; entry.failed = true; }; " +
+    "  return true; " +
+    "} catch (_e) { return false; } " +
+    "}")
+private external fun wasmEnsureUserDirIdb(dbName: String, hydrateCb: (String, String, JsAny) -> Unit): Boolean
+
+@JsFun("(dbName) => { const g = typeof window !== 'undefined' ? window : globalThis; const r = g && g.__genericUiUserDirIdbState; const e = r && r[dbName]; return !!(e && e.failed); }")
+private external fun wasmHasUserDirIdbError(dbName: String): Boolean
+
+@JsFun("(dbName, storeName, key, u8) => { " +
+    "try { " +
+    "  const g = typeof window !== 'undefined' ? window : globalThis; " +
+    "  const reg = g && g.__genericUiUserDirIdbState; " +
+    "  const entry = reg && reg[dbName]; " +
+    "  if (!entry || entry.failed) return false; " +
+    "  const op = (db) => { " +
+    "    const tx = db.transaction(storeName, 'readwrite'); " +
+    "    tx.onerror = () => { entry.failed = true; }; " +
+    "    tx.onabort = () => { entry.failed = true; }; " +
+    "    tx.objectStore(storeName).put(u8, key); " +
+    "  }; " +
+    "  if (entry.db) { op(entry.db); return !entry.failed; } " +
+    "  entry.queue.push(op); return true; " +
+    "} catch (_e) { return false; } " +
+    "}")
+private external fun wasmEnqueueUserDirPut(dbName: String, storeName: String, key: String, u8: JsAny): Boolean
+
+@JsFun("(dbName, storeName, key) => { " +
+    "try { " +
+    "  const g = typeof window !== 'undefined' ? window : globalThis; " +
+    "  const reg = g && g.__genericUiUserDirIdbState; " +
+    "  const entry = reg && reg[dbName]; " +
+    "  if (!entry || entry.failed) return false; " +
+    "  const op = (db) => { " +
+    "    const tx = db.transaction(storeName, 'readwrite'); " +
+    "    tx.onerror = () => { entry.failed = true; }; " +
+    "    tx.objectStore(storeName).delete(key); " +
+    "  }; " +
+    "  if (entry.db) { op(entry.db); return !entry.failed; } " +
+    "  entry.queue.push(op); return true; " +
+    "} catch (_e) { return false; } " +
+    "}")
+private external fun wasmEnqueueUserDirDelete(dbName: String, storeName: String, key: String): Boolean
+
+@JsFun("(dbName, storeName) => { " +
+    "try { " +
+    "  const g = typeof window !== 'undefined' ? window : globalThis; " +
+    "  const reg = g && g.__genericUiUserDirIdbState; " +
+    "  const entry = reg && reg[dbName]; " +
+    "  if (!entry || entry.failed) return false; " +
+    "  const op = (db) => { " +
+    "    const tx = db.transaction(storeName, 'readwrite'); " +
+    "    tx.onerror = () => { entry.failed = true; }; " +
+    "    tx.objectStore(storeName).clear(); " +
+    "  }; " +
+    "  if (entry.db) { op(entry.db); return !entry.failed; } " +
+    "  entry.queue.push(op); return true; " +
+    "} catch (_e) { return false; } " +
+    "}")
+private external fun wasmEnqueueUserDirClear(dbName: String, storeName: String): Boolean
+
+@JsFun("(dbName, storeToEnsure, minVer, onReady, onFail) => { " +
+    "try { " +
+    "  const req = window.indexedDB.open(dbName); " +
+    "  req.onupgradeneeded = () => { " +
+    "    const db = req.result; " +
+    "    if (storeToEnsure && !db.objectStoreNames.contains(storeToEnsure)) db.createObjectStore(storeToEnsure); " +
+    "  }; " +
+    "  req.onsuccess = () => { " +
+    "    const db = req.result; " +
+    "    const needsStore = !!storeToEnsure && !db.objectStoreNames.contains(storeToEnsure); " +
+    "    const needsUpgrade = (db.version | 0) < minVer; " +
+    "    if (!needsStore && !needsUpgrade) { onReady(db); return; } " +
+    "    const nextVer = Math.max((db.version | 0) + 1, minVer); " +
+    "    db.close(); " +
+    "    const upReq = window.indexedDB.open(dbName, nextVer); " +
+    "    upReq.onupgradeneeded = () => { " +
+    "      const upDb = upReq.result; " +
+    "      if (storeToEnsure && !upDb.objectStoreNames.contains(storeToEnsure)) upDb.createObjectStore(storeToEnsure); " +
+    "    }; " +
+    "    upReq.onsuccess = () => { onReady(upReq.result); }; " +
+    "    upReq.onerror = () => { onFail('IndexedDB upgrade failed for ' + dbName); }; " +
+    "    upReq.onblocked = () => { onFail('IndexedDB upgrade blocked for ' + dbName); }; " +
+    "  }; " +
+    "  req.onerror = () => { onFail('IndexedDB open failed for ' + dbName); }; " +
+    "  req.onblocked = () => { onFail('IndexedDB open blocked for ' + dbName); }; " +
+    "} catch (err) { onFail('IndexedDB error: ' + String(err)); } " +
+    "}")
+private external fun wasmOpenIdbDatabase(
+    dbName: String,
+    storeToEnsure: String,
+    minVer: Int,
+    onReady: (JsAny) -> Unit,
+    onFail: (String) -> Unit
+)
+
+@JsFun("(db) => { try { if (db && typeof db.close === 'function') db.close(); } catch (_e) {} }")
+private external fun wasmCloseIdbDatabase(db: JsAny)
+
+@JsFun("(db, storeName) => !!(db && db.objectStoreNames && db.objectStoreNames.contains(storeName))")
+private external fun wasmIdbHasStore(db: JsAny, storeName: String): Boolean
+
+@JsFun("(db) => (db && typeof db.version === 'number') ? (db.version | 0) : 1")
+private external fun wasmIdbVersion(db: JsAny): Int
+
+@JsFun("(db, storeName, key, u8, onDone, onFail) => { " +
+    "try { " +
+    "  const tx = db.transaction(storeName, 'readwrite'); " +
+    "  tx.oncomplete = () => onDone(); " +
+    "  tx.onerror = () => onFail('IndexedDB put failed'); " +
+    "  tx.onabort = () => onFail('IndexedDB put aborted'); " +
+    "  tx.objectStore(storeName).put(u8, key); " +
+    "} catch (err) { onFail('IndexedDB put error: ' + String(err)); } " +
+    "}")
+private external fun wasmIdbPutRecord(db: JsAny, storeName: String, key: String, u8: JsAny, onDone: () -> Unit, onFail: (String) -> Unit)
+
+@JsFun("(db, storeName, key, onDone, onFail) => { " +
+    "try { " +
+    "  const tx = db.transaction(storeName, 'readonly'); " +
+    "  const req = tx.objectStore(storeName).get(key); " +
+    "  req.onsuccess = () => { if (req.result === undefined || req.result === null) onDone(false, db); else onDone(true, req.result); }; " +
+    "  req.onerror = () => onFail('IndexedDB get failed'); " +
+    "} catch (err) { onFail('IndexedDB get error: ' + String(err)); } " +
+    "}")
+private external fun wasmIdbGetRecord(db: JsAny, storeName: String, key: String, onDone: (Boolean, JsAny) -> Unit, onFail: (String) -> Unit)
+
+@JsFun("(db, storeName, onDone, onFail) => { " +
+    "try { " +
+    "  const tx = db.transaction(storeName, 'readonly'); " +
+    "  const req = tx.objectStore(storeName).getAll(); " +
+    "  req.onsuccess = () => onDone(req.result || []); " +
+    "  req.onerror = () => onFail('IndexedDB getAll failed'); " +
+    "} catch (err) { onFail('IndexedDB getAll error: ' + String(err)); } " +
+    "}")
+private external fun wasmIdbGetAllRecords(db: JsAny, storeName: String, onDone: (JsAny) -> Unit, onFail: (String) -> Unit)
+
+@JsFun("(db, storeName, key, onDone, onFail) => { " +
+    "try { " +
+    "  const tx = db.transaction(storeName, 'readwrite'); " +
+    "  const store = tx.objectStore(storeName); " +
+    "  let existed = false; " +
+    "  const keyReq = store.getKey(key); " +
+    "  keyReq.onsuccess = () => { existed = keyReq.result !== undefined; if (existed) store.delete(key); }; " +
+    "  tx.oncomplete = () => onDone(existed); " +
+    "  tx.onerror = () => onFail('IndexedDB delete failed'); " +
+    "  tx.onabort = () => onFail('IndexedDB delete aborted'); " +
+    "} catch (err) { onFail('IndexedDB delete error: ' + String(err)); } " +
+    "}")
+private external fun wasmIdbDeleteRecord(db: JsAny, storeName: String, key: String, onDone: (Boolean) -> Unit, onFail: (String) -> Unit)
+
+@JsFun("(db, storeName, onDone, onFail) => { " +
+    "try { " +
+    "  const tx = db.transaction(storeName, 'readonly'); " +
+    "  const req = tx.objectStore(storeName).getAllKeys(); " +
+    "  req.onsuccess = () => onDone(req.result || []); " +
+    "  req.onerror = () => onFail('IndexedDB getAllKeys failed'); " +
+    "} catch (err) { onFail('IndexedDB getAllKeys error: ' + String(err)); } " +
+    "}")
+private external fun wasmIdbGetAllKeys(db: JsAny, storeName: String, onDone: (JsAny) -> Unit, onFail: (String) -> Unit)
+
+@JsFun("(db, storeName, onDone, onFail) => { " +
+    "try { " +
+    "  const tx = db.transaction(storeName, 'readwrite'); " +
+    "  const store = tx.objectStore(storeName); " +
+    "  let count = 0; " +
+    "  const cntReq = store.count(); " +
+    "  cntReq.onsuccess = () => { count = cntReq.result | 0; store.clear(); }; " +
+    "  tx.oncomplete = () => onDone(count); " +
+    "  tx.onerror = () => onFail('IndexedDB clear failed'); " +
+    "  tx.onabort = () => onFail('IndexedDB clear aborted'); " +
+    "} catch (err) { onFail('IndexedDB clear error: ' + String(err)); } " +
+    "}")
+private external fun wasmIdbClearTable(db: JsAny, storeName: String, onDone: (Int) -> Unit, onFail: (String) -> Unit)
+
+@JsFun("(dbName, storeName, nextVer, onDone, onFail) => { " +
+    "try { " +
+    "  let dropped = false; " +
+    "  const req = window.indexedDB.open(dbName, nextVer); " +
+    "  req.onupgradeneeded = () => { " +
+    "    const upDb = req.result; " +
+    "    if (upDb.objectStoreNames.contains(storeName)) { upDb.deleteObjectStore(storeName); dropped = true; } " +
+    "  }; " +
+    "  req.onsuccess = () => { req.result.close(); onDone(dropped); }; " +
+    "  req.onerror = () => onFail('IndexedDB dropTable failed'); " +
+    "  req.onblocked = () => onFail('IndexedDB dropTable blocked'); " +
+    "} catch (err) { onFail('IndexedDB dropTable error: ' + String(err)); } " +
+    "}")
+private external fun wasmIdbDropTable(dbName: String, storeName: String, nextVer: Int, onDone: (Boolean) -> Unit, onFail: (String) -> Unit)
+
+@JsFun("(db, onItem) => { " +
+    "if (!db || !db.objectStoreNames) return; " +
+    "const names = db.objectStoreNames; " +
+    "for (let i = 0; i < names.length; i++) { " +
+    "  const n = names.item(i); " +
+    "  if (typeof n === 'string' && n.indexOf('tbl:') === 0) onItem(n.substring(4)); " +
+    "} " +
+    "}")
+private external fun wasmIdbListTableStores(db: JsAny, onItem: (String) -> Unit)
+
+@JsFun("(arr) => (arr && typeof arr.length === 'number') ? (arr.length | 0) : 0")
+private external fun wasmJsArrayLength(arr: JsAny): Int
+
+@JsFun("(arr, idx) => (arr && idx >= 0 && idx < arr.length && arr[idx] !== undefined && arr[idx] !== null) ? arr[idx] : null")
+private external fun wasmJsArrayItem(arr: JsAny, idx: Int): JsAny?
+
+@JsFun("(arr, idx) => (arr && idx >= 0 && idx < arr.length && arr[idx] !== undefined && arr[idx] !== null) ? String(arr[idx]) : null")
+private external fun wasmJsArrayStringItem(arr: JsAny, idx: Int): String?

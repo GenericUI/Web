@@ -10,6 +10,7 @@ import com.nexustools.genericui.style.css.StyleSheetRegistry
 import com.nexustools.knode.KNode
 import com.nexustools.knode.io.KNodeReadable
 import com.nexustools.knode.modules.stream.KNodeStream
+import kotlinx.coroutines.CancellationException
 
 /**
  * Web (`:web`) implementation of [com.nexustools.genericui.resources.ResourceResolverNativeImpl]
@@ -17,7 +18,7 @@ import com.nexustools.knode.modules.stream.KNodeStream
  * from [WebBrowserDomBridge] (`window.__GENERICUI_PRELOADED_RESOURCES__`) and [Resources.activeTable]
  * to `data:<mimeType>;base64,...` Data-URLs, falling back to relative Web asset paths when not preloaded.
  */
-class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
+internal class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
 
     init {
         ensureBuiltinsRegistered()
@@ -48,7 +49,10 @@ class WebResourceResolverImpl : DefaultResourceResolverNativeImpl() {
                     if (response.ok) {
                         return response.body ?: KNodeStream.readableFromBuffer(response.bytes().await())
                     }
-                } catch (_: Throwable) {
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (err: Throwable) {
+                    println("[GenericUI:Web] Failed to fetch resource stream '$url': ${err.message ?: err::class.simpleName}")
                 }
             }
         }

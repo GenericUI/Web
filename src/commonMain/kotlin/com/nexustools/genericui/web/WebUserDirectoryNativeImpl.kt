@@ -8,7 +8,7 @@ import com.nexustools.genericui.nativeimpl.system.UserDirectoryNativeImpl
  * `"genericui_user_dirs:<appName>"` with object stores `"config"` and `"cache"`) **without** using
  * [com.nexustools.genericui.util.Database] or `window.localStorage`.
  */
-class WebUserDirectoryNativeImpl(
+internal class WebUserDirectoryNativeImpl(
     override val appName: String = "GenericUI",
     override val subdirectory: String = "",
     val scheme: String = "config",
@@ -42,7 +42,24 @@ class WebUserDirectoryNativeImpl(
     override var isDisposed: Boolean = false
         private set
 
-    override fun ensureDirectoryExists(): Boolean = !isDisposed
+    init {
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            WebBrowserDomBridge.ensureUserDirBrowserIndexedDb(indexedDbDatabaseName) { store, key, bytes ->
+                WebBrowserDomBridge.hydrateUserDirEntry(indexedDbDatabaseName, store, key, bytes)
+            }
+        }
+    }
+
+    override fun ensureDirectoryExists(): Boolean {
+        if (isDisposed) return false
+        if (WebBrowserDomBridge.hasIndexedDb) {
+            val opened = WebBrowserDomBridge.ensureUserDirBrowserIndexedDb(indexedDbDatabaseName) { store, key, bytes ->
+                WebBrowserDomBridge.hydrateUserDirEntry(indexedDbDatabaseName, store, key, bytes)
+            }
+            return opened && !WebBrowserDomBridge.hasUserDirBrowserError(indexedDbDatabaseName)
+        }
+        return true
+    }
 
     override fun resolveFilePath(fileName: String): String {
         val clean = sanitizeFileName(fileName)

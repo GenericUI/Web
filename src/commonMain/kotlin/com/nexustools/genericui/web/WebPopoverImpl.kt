@@ -8,7 +8,7 @@ import com.nexustools.genericui.nativeimpl.overlay.PopoverNativeImpl
  * Web implementation of [PopoverNativeImpl] rendered as a Bootstrap 5 `<genericui:popover class="popover fade">`
  * with `.popover-header` and `.popover-body`.
  */
-class WebPopoverImpl : WebBaseContainerNativeImpl("genericui:popover", "popover fade"), PopoverNativeImpl<WebDomElement> {
+internal class WebPopoverImpl : WebBaseContainerNativeImpl("genericui:popover", "popover fade"), PopoverNativeImpl<WebDomElement> {
     private var placement: Placement = Placement.BOTTOM
 
     val headerElement = WebDomElement("h3").apply {

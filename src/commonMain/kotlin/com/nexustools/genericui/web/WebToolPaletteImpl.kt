@@ -7,7 +7,7 @@ import com.nexustools.genericui.style.color.RgbaColor
 /**
  * Web implementation of [ToolPaletteNativeImpl] rendered as `<genericui:toolpalette class="tool-palette">`.
  */
-class WebToolPaletteImpl : WebBaseContainerNativeImpl("genericui:toolpalette", "tool-palette"), ToolPaletteNativeImpl<WebDomElement> {
+internal class WebToolPaletteImpl : WebBaseContainerNativeImpl("genericui:toolpalette", "tool-palette"), ToolPaletteNativeImpl<WebDomElement> {
     private var columnsCount: Int = 2
     private var toolsList: List<ToolPaletteItem> = emptyList()
     private var activeId: String? = null

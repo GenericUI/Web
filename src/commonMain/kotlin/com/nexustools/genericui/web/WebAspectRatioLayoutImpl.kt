@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
  * directly to Bootstrap 5's `.ratio` and `.ratio-1x1` / `.ratio-4x3` / `.ratio-16x9` / `.ratio-21x9` classes
  * (plus `--bs-aspect-ratio` for custom aspect ratios).
  */
-class WebAspectRatioLayoutImpl(
+internal class WebAspectRatioLayoutImpl(
     layout: AspectRatioLayout
 ) : DefaultAspectRatioLayoutImpl(layout) {
 

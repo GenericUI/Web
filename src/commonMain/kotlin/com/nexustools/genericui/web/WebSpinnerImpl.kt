@@ -5,7 +5,7 @@ import com.nexustools.genericui.nativeimpl.feedback.SpinnerNativeImpl
 /**
  * Web implementation of [SpinnerNativeImpl] rendered as `<genericui:spinner class="spinner-border">` (or `.spinner-grow`).
  */
-class WebSpinnerImpl : WebBaseNativeImpl("genericui:spinner", "spinner-border"), SpinnerNativeImpl<WebDomElement> {
+internal class WebSpinnerImpl : WebBaseNativeImpl("genericui:spinner", "spinner-border"), SpinnerNativeImpl<WebDomElement> {
     override fun setGrowStyle(grow: Boolean) {
         if (grow) {
             nativeWidget.classList.remove("spinner-border")

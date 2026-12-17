@@ -11,7 +11,7 @@ import com.nexustools.genericui.nativeimpl.tabs.TabNativeImpl
  * using Bootstrap `.nav-tabs` + `.tab-pane.fade`, mounting each [WebTabImpl] into the `<ul class="nav nav-tabs">`
  * header strip and each content pane into `<div class="tab-content">`.
  */
-class WebTabContainerImpl : WebBaseContainerNativeImpl("genericui:tabcontainer", "tab-container d-flex flex-column"), TabContainerNativeImpl<WebDomElement> {
+internal class WebTabContainerImpl : WebBaseContainerNativeImpl("genericui:tabcontainer", "tab-container d-flex flex-column"), TabContainerNativeImpl<WebDomElement> {
     override val supportsNativeFadeTransition: Boolean = true
 
     val navListElement: WebDomElement = WebDomElement("ul").apply {

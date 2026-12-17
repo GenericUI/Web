@@ -17,7 +17,7 @@ import com.nexustools.genericui.util.WeakReference
  * - Sets [usesBrowserManagedImageLoading] to `true` and performs **no** custom download caching of its own,
  *   relying 100% on the web browser's native HTTP/image cache and storing only [WeakReference]s to active objects.
  */
-class WebBrowserImageCodecImpl : ImageCodecNativeImpl {
+internal class WebBrowserImageCodecImpl : ImageCodecNativeImpl {
     override val codecBackendName: String = "web-browser-html-image-element"
 
     override val usesBrowserManagedImageLoading: Boolean = true
@@ -173,27 +173,31 @@ class WebBrowserImageCodecImpl : ImageCodecNativeImpl {
             return true
         }
 
-        // 1. Live browser environment: bind to real DOM HTMLImageElement onload / complete
-        val handledInBrowser = WebBrowserDomBridge.bindInvisibleHtmlImageLoader(
-            imgElement = invisibleImg,
-            src = resolvedSrc,
-            onLoaded = { natW, natH ->
-                val (fallbackW, fallbackH) = ImageLoader.resolveTargetDimensions(
-                    srcWidth = natW.coerceAtLeast(1),
-                    srcHeight = natH.coerceAtLeast(1),
-                    options = options
-                )
-                val decoded = decode(source, options) ?: ImageBuffer(
-                    width = fallbackW,
-                    height = fallbackH,
-                    pixelFormat = options.preferredPixelFormat
-                )
-                onLoaded(decoded)
-            },
-            onError = { message ->
-                onError(IllegalStateException(message))
-            }
-        )
+        // 1. Live browser environment: bind to real DOM HTMLImageElement onload / complete unless deferred or synthetic invalid URL
+        val handledInBrowser = if (!WebBrowserDomBridge.deferSimulatedImageLoads && !isInvalidSimulatedUrl(resolvedSrc)) {
+            WebBrowserDomBridge.bindInvisibleHtmlImageLoader(
+                imgElement = invisibleImg,
+                src = resolvedSrc,
+                onLoaded = { natW, natH ->
+                    val (fallbackW, fallbackH) = ImageLoader.resolveTargetDimensions(
+                        srcWidth = natW.coerceAtLeast(1),
+                        srcHeight = natH.coerceAtLeast(1),
+                        options = options
+                    )
+                    val decoded = decode(source, options) ?: ImageBuffer(
+                        width = fallbackW,
+                        height = fallbackH,
+                        pixelFormat = options.preferredPixelFormat
+                    )
+                    onLoaded(decoded)
+                },
+                onError = { message ->
+                    onError(IllegalStateException(message))
+                }
+            )
+        } else {
+            false
+        }
         if (handledInBrowser) {
             return true
         }

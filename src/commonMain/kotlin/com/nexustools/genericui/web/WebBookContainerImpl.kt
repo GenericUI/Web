@@ -16,7 +16,7 @@ import com.nexustools.genericui.style.css.StyleSheetRegistry
  * book stylesheets so the user sees an interactive onscreen Print Preview and [printBook] opens the
  * browser's native print dialog for the `<iframe>` directly via `iframe.contentWindow.print()`.
  */
-class WebBookContainerImpl : WebBaseContainerNativeImpl("iframe", "book-container"), BookContainerNativeImpl<WebDomElement> {
+internal class WebBookContainerImpl : WebBaseContainerNativeImpl("iframe", "book-container"), BookContainerNativeImpl<WebDomElement> {
 
     private var currentPageSize: PrintPageSize = PrintPageSize.A4
     private var currentOrientation: PrintPageOrientation = PrintPageOrientation.PORTRAIT

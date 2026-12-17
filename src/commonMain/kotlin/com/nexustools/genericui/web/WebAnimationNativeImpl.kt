@@ -9,7 +9,7 @@ import kotlin.math.abs
  * [WebBrowserDomBridge.requestAnimationFrameTimestamped]) when VBlank consumers are active,
  * remaining completely idle (0 scheduled frames) when no animations or VBlank watchers exist.
  */
-class WebAnimationNativeImpl : DefaultAnimationNativeImpl() {
+internal class WebAnimationNativeImpl : DefaultAnimationNativeImpl() {
 
     private var wantsVBlankActive: Boolean = false
     private var pendingRafHandle: Int = -1

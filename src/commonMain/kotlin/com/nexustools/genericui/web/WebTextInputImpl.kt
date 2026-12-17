@@ -1,11 +1,12 @@
 package com.nexustools.genericui.web
 
+import com.nexustools.genericui.event.InputFocusManager
 import com.nexustools.genericui.nativeimpl.form.TextInputNativeImpl
 
 /**
  * Web implementation of [TextInputNativeImpl] rendered as `<input class="form-control">` or `<textarea class="form-control">`.
  */
-open class WebTextInputImpl(
+internal open class WebTextInputImpl(
     multiline: Boolean = false,
     classPrefix: String = "form-control"
 ) : WebBaseNativeImpl(if (multiline) "textarea" else "input", classPrefix), TextInputNativeImpl<WebDomElement> {
@@ -24,13 +25,14 @@ open class WebTextInputImpl(
             onSubmitListener?.invoke(nativeWidget.value)
         }
         nativeWidget.addEventListener("focus") {
-            com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = true
-            if (isEnabled() && isFocusable() && !isFocusedState()) {
+            val editable = isEnabled() && isFocusable() && !nativeWidget.readOnly
+            if (editable && !isFocusedState()) {
                 setFocusedState(true)
             }
+            InputFocusManager.setEditableInputFocused(editable, this)
         }
         nativeWidget.addEventListener("blur") {
-            com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = false
+            InputFocusManager.setEditableInputFocused(false, this)
             if (isFocusedState()) {
                 setFocusedState(false)
             }
@@ -60,17 +62,27 @@ open class WebTextInputImpl(
         }
     }
 
+    override fun setEnabled(enabled: Boolean) {
+        super<WebBaseNativeImpl>.setEnabled(enabled)
+        if (!enabled) {
+            InputFocusManager.setEditableInputFocused(false, this)
+        }
+    }
+
+    override fun setFocusedState(focused: Boolean) {
+        super<WebBaseNativeImpl>.setFocusedState(focused)
+        InputFocusManager.setEditableInputFocused(isFocusedState() && !nativeWidget.readOnly, this)
+    }
+
     override fun setFocusable(focusable: Boolean) {
-        if (!focusable && isFocusedState()) {
-            com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = false
+        if (!focusable) {
+            InputFocusManager.setEditableInputFocused(false, this)
         }
         super<WebBaseNativeImpl>.setFocusable(focusable)
     }
 
     override fun dispose() {
-        if (isFocusedState()) {
-            com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = false
-        }
+        InputFocusManager.setEditableInputFocused(false, this)
         floatingWrapper?.remove()
         nativeWidget.domMountWrapper = null
         floatingWrapper = null
@@ -156,6 +168,11 @@ open class WebTextInputImpl(
 
     override fun setReadOnly(readOnly: Boolean) {
         nativeWidget.readOnly = readOnly
+        if (readOnly) {
+            InputFocusManager.setEditableInputFocused(false, this)
+        } else if (isFocusedState()) {
+            InputFocusManager.setEditableInputFocused(true, this)
+        }
     }
 
     override fun setPasswordMode(password: Boolean) {

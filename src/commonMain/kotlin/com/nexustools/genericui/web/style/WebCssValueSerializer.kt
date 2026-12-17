@@ -158,7 +158,11 @@ object WebCssValueSerializer {
             CalcFunctionKind.CLAMP -> "clamp"
         }
         val renderedArgs = func.args.joinToString(", ") { arg ->
-            serializeCalcNode(arg, parentPrecedence = 0, isRightChild = false)
+            if (arg is CalcExpression.Literal && arg.length.calc == null && arg.length.unit == CssUnit.SP) {
+                serializeSimpleLength(arg.length, insideCalc = false)
+            } else {
+                serializeCalcNode(arg, parentPrecedence = 0, isRightChild = false)
+            }
         }
         return "$fnName($renderedArgs)"
     }

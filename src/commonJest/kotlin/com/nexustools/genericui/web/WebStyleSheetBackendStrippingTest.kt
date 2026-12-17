@@ -150,7 +150,7 @@ val webStyleSheetBackendStrippingSuite: JestSuiteNode = jestSuite("WebStyleSheet
         expect(parsedRuleCss.contains(".mobile-only")).toBe(false)
         expect(parsedRuleCss.contains(".not-web-only")).toBe(false)
 
-        // Also verify sourceCssText containing @ backend directives is sanitized via SassCompiler.compileToWebCss
+        // Also verify sourceCssText containing @ backend directives is filtered for Web without runtime SassCompiler
         val sourceSheet = CssStyleSheet(
             sourceCssText = """
                 .shared-box { margin: 8px; }
@@ -254,11 +254,12 @@ val webStyleSheetBackendStrippingSuite: JestSuiteNode = jestSuite("WebStyleSheet
             }
         """.trimIndent()
 
+        val precompiledWebCss = SassCompiler.compileToWebCss(rawScss)
         val precompiled = object : PrecompiledStyleSheet {
             override val name: String = "backend_stripped_theme"
             override val styleSheet: CssStyleSheet = CssStyleSheet.empty()
-            override val rawCss: String = rawScss
-            override val cssResourcePath: String = "/styles/backend_stripped_theme.scss"
+            override val rawCss: String = precompiledWebCss
+            override val cssResourcePath: String = "/styles/backend_stripped_theme.css"
         }
 
         val href = WebStyleSheetManager.resolveCssHref(precompiled)
@@ -301,9 +302,9 @@ val webStyleSheetBackendStrippingSuite: JestSuiteNode = jestSuite("WebStyleSheet
             id = ResourceType.STYLE.buildNumericId(9101),
             type = ResourceType.STYLE,
             name = "backend_stripped_theme",
-            relativePath = "styles/backend_stripped_theme.scss"
+            relativePath = "styles/backend_stripped_theme.css"
         )
-        StyleSheetRegistry.register("backend_stripped_theme", "styles/backend_stripped_theme.scss", resId, precompiled)
+        StyleSheetRegistry.register("backend_stripped_theme", "styles/backend_stripped_theme.css", resId, precompiled)
         val resHref = WebStyleSheetManager.resolveCssHref(resId)
         expect(resHref.startsWith("data:text/css;base64,")).toBe(true)
         val resCss = DataUrlCodec.decodeUtf8Text(resHref)

@@ -10,7 +10,7 @@ import com.nexustools.genericui.nativeimpl.shell.WindowNativeImpl
  * (`<genericui:panelwindow class="dock-window modal fade show">` -> `.modal-dialog.modal-dialog-centered.modal-dialog-scrollable`
  * -> `.modal-content` -> `.modal-header` + `.modal-body`).
  */
-class WebDockWindowImpl : WebBaseContainerNativeImpl("genericui:panelwindow", "dock-window"), DockWindowNativeImpl<WebDomElement> {
+internal class WebDockWindowImpl : WebBaseContainerNativeImpl("genericui:panelwindow", "dock-window"), DockWindowNativeImpl<WebDomElement> {
     private var closeListener: (() -> Unit)? = null
     private var ownerWindowRef: WebWindowImpl? = null
 

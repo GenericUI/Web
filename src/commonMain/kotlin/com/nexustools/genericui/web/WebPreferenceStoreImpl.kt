@@ -14,7 +14,7 @@ import com.nexustools.knode.codecs.BinaryValue
  * to prevent collisions with third-party JavaScript libraries, plugins, and browser extensions, while
  * exposing unprefixed logical keys through [keys] and [PreferenceChangeListener].
  */
-class WebPreferenceStoreImpl(
+internal class WebPreferenceStoreImpl(
     override val appName: String = "GenericUI"
 ) : PreferenceStoreNativeImpl {
 
@@ -67,8 +67,11 @@ class WebPreferenceStoreImpl(
             return
         }
         val json = BinaryObjectCodec.valueToJson(value)
-        fallbackStorage[logicalKey] = json
-        WebBrowserDomBridge.localStorageSetItem(toStorageKey(logicalKey), json)
+        if (WebBrowserDomBridge.localStorageSetItem(toStorageKey(logicalKey), json)) {
+            fallbackStorage.remove(logicalKey)
+        } else {
+            fallbackStorage[logicalKey] = json
+        }
         notifyListeners(logicalKey, value.toPlainValue())
     }
 

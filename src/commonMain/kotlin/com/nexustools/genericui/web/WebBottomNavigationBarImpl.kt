@@ -11,7 +11,7 @@ import com.nexustools.genericui.resources.ResourceType
  * (`<genericui:bottomnavigationbar class="navbar navbar-expand navbar-bottom border-top bg-body-tertiary">`)
  * containing a `.navbar-nav.nav-pills.nav-justified` list of `.nav-item` / `.nav-link` buttons.
  */
-class WebBottomNavigationBarImpl :
+internal class WebBottomNavigationBarImpl :
     WebBaseNativeImpl(
         "genericui:bottomnavigationbar",
         "navbar navbar-expand navbar-bottom border-top bg-body-tertiary px-2 py-1"
@@ -138,13 +138,6 @@ class WebBottomNavigationBarImpl :
         return null
     }
 
-    private fun escapeHtml(value: String): String =
-        value
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-
     private fun rebuildNavButtons() {
         navList.clearChildren()
         itemButtons.clear()
@@ -176,20 +169,34 @@ class WebBottomNavigationBarImpl :
                 if (!iconAttr.isNullOrBlank()) {
                     setAttribute("data-nav-icon", iconAttr)
                 }
-                textContent = label
-                if (!resolvedIconUrl.isNullOrBlank()) {
+                val iconEl = if (!resolvedIconUrl.isNullOrBlank()) {
                     val clean = resolvedIconUrl.substringBefore('?').substringBefore('#').lowercase()
                     val format = iconRes?.let { Resources.activeTable.getDrawable(it)?.format }?.lowercase()
                     val isSvg = clean.endsWith(".svg") ||
                         resolvedIconUrl.startsWith("data:image/svg+xml", ignoreCase = true) ||
                         format == "svg"
-                    val iconHtml = if (isSvg) {
-                        val safeCssUrl = resolvedIconUrl.replace("'", "\\'")
-                        "<span class=\"nav-icon genericui-icon-mask\" aria-hidden=\"true\" style=\"width:18px;height:18px;-webkit-mask-image:url('$safeCssUrl');mask-image:url('$safeCssUrl');margin-bottom:2px;\"></span>"
-                    } else {
-                        "<img class=\"nav-icon\" src=\"${escapeHtml(resolvedIconUrl)}\" alt=\"\" style=\"width:18px;height:18px;object-fit:contain;margin-bottom:2px;pointer-events:none;\" />"
-                    }
-                    innerHTML = "$iconHtml<span class=\"nav-label\">${escapeHtml(label)}</span>"
+                    WebDomContentBuilder.buildIconElement(
+                        iconUrl = resolvedIconUrl,
+                        iconClass = "nav-icon",
+                        isSvg = isSvg,
+                        tintToTheme = true,
+                        widthCss = "18px",
+                        heightCss = "18px",
+                        marginBottomCss = "2px"
+                    )
+                } else {
+                    null
+                }
+                if (iconEl != null) {
+                    appendChild(iconEl)
+                    appendChild(
+                        WebDomElement("span").apply {
+                            classList.add("nav-label")
+                            textContent = label
+                        }
+                    )
+                } else {
+                    textContent = label
                 }
                 addEventListener("click") {
                     setSelectedItemId(id)

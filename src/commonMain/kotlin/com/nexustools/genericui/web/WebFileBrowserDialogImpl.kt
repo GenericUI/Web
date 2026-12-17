@@ -18,7 +18,7 @@ import com.nexustools.genericui.nativeimpl.shell.WindowNativeImpl
  * (with window `focus` fallback), performing post-selection filter validation, and removing the temporary `<input>`
  * element from the DOM.
  */
-class WebFileBrowserDialogImpl : FileBrowserDialogNativeImpl {
+internal class WebFileBrowserDialogImpl : FileBrowserDialogNativeImpl {
 
     var activeHiddenInput: WebDomElement? = null
         private set
@@ -150,7 +150,10 @@ class WebFileBrowserDialogImpl : FileBrowserDialogNativeImpl {
     fun matchesFilters(file: SelectedFile, filters: List<FileTypeFilter>): Boolean {
         if (file.isDirectory || filters.isEmpty()) return true
         return filters.any { filter ->
-            val extMatches = filter.matchesFileName(file.name)
+            if (filter.normalizedExtensions.isEmpty() && filter.mimeTypes.isEmpty()) {
+                return@any true
+            }
+            val extMatches = filter.normalizedExtensions.isNotEmpty() && filter.matchesFileName(file.name)
             val rawMime = file.mimeType
             val mimeMatches = rawMime != null && filter.mimeTypes.any { pattern ->
                 val clean = pattern.trim().lowercase()

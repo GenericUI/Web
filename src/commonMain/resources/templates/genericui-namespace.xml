@@ -137,6 +137,9 @@
         <element name="compoundunitinput" tag="genericui:compoundunitinput" componentClass="CompoundUnitInput" category="form" display="flex" role="group" description="Numeric input paired with a unit selector (e.g., px, %, em, deg)."/>
         <element name="filedropzone" tag="genericui:filedropzone" componentClass="FileDropZone" category="form" display="flex" role="region" description="Drag-and-drop file upload target zone."/>
         <element name="styled-slider" tag="genericui:styled-slider" componentClass="StyledSlider" category="form" display="block" role="slider" description="Stylesheet-driven composite range slider composing track, progress fill, and draggable knob."/>
+        <element name="seekbar" tag="genericui:seekbar" componentClass="SeekBar" category="form" display="block" role="slider" description="Interactive media scrub/seek progress bar with buffered and played tracks."/>
+        <element name="expanding-volume-slider" tag="genericui:expanding-volume-slider" componentClass="ExpandingVolumeSlider" category="form" display="inline-flex" role="group" description="Compact volume control whose slider track expands on hover or focus."/>
+        <element name="volume-icon-stack" tag="genericui:volume-icon-stack" componentClass="VolumeIconStack" category="content" display="inline-flex" role="img" description="Layered SVG speaker and dynamic wave bars icon indicator for volume level."/>
 
         <!-- Rich Typography & Content -->
         <element name="markdownview" tag="genericui:markdownview" componentClass="MarkdownView" category="typography" display="block" role="document" description="Formatted Markdown document viewer."/>
@@ -167,6 +170,10 @@
         </element>
         <element name="tooltip" tag="genericui:tooltip" componentClass="Tooltip" category="overlay" display="inline-block" role="tooltip" description="Floating text tooltip anchored to a target element."/>
         <element name="backdrop" tag="genericui:backdrop" componentClass="Backdrop" category="overlay" display="block" role="presentation" description="Dimmed modal or drawer background scrim."/>
+        <element name="overlay-host" tag="genericui:overlay-host" componentClass="OverlayHostContainer" category="overlay" display="block" role="presentation" description="Overlay host root stacking container."/>
+        <element name="overlay-host-root" tag="genericui:overlay-host-root" componentClass="OverlayHostRoot" category="overlay" display="block" role="presentation" description="Top-level overlay host root container."/>
+        <element name="overlay-persistent-root" tag="genericui:overlay-persistent-root" componentClass="OverlayPersistentRoot" category="overlay" display="block" role="presentation" description="Persistent cross-navigation overlay container root."/>
+        <element name="desktop-video-overlay" tag="genericui:desktop-video-overlay" componentClass="DesktopVideoOverlay" category="overlay" display="block" role="presentation" description="Overlay layer mounted above video surface elements."/>
 
         <!-- Dialog Windows -->
         <element name="dialogwindow" tag="genericui:dialogwindow" componentClass="DialogWindow" category="dialog" display="block" role="dialog" description="Modal or non-modal dialog window.">

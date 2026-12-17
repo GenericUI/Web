@@ -6,7 +6,7 @@ import com.nexustools.genericui.nativeimpl.feedback.ProgressBarNativeImpl
  * Web implementation of [ProgressBarNativeImpl] rendered as a Bootstrap 5 `<genericui:progressbar class="progress">`
  * containing an inner `<div class="progress-bar">`.
  */
-class WebProgressBarImpl : WebBaseNativeImpl("genericui:progressbar", "progress"), ProgressBarNativeImpl<WebDomElement> {
+internal class WebProgressBarImpl : WebBaseNativeImpl("genericui:progressbar", "progress"), ProgressBarNativeImpl<WebDomElement> {
     private var progressValue: Float = 0f
     private var indeterminateFlag: Boolean = false
     private var busyState: Boolean = false

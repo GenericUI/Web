@@ -7,8 +7,12 @@ import com.nexustools.genericui.event.PointerEvent
 import com.nexustools.genericui.event.WheelEvent
 import com.nexustools.genericui.image.ImageBuffer
 import com.nexustools.genericui.res.DataUrlCodec
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 actual object WebBrowserDomBridge {
+    private val ACTIVE_ELEMENT_EDITABLE_TOKEN: Any = Any()
 
     actual val isBrowserEnvironment: Boolean
         get() = js("typeof document !== 'undefined' && typeof window !== 'undefined'") as Boolean
@@ -16,7 +20,11 @@ actual object WebBrowserDomBridge {
     actual fun createPeer(element: WebDomElement) {
         if (!isBrowserEnvironment) return
         val doc: dynamic = js("document")
-        val peer: dynamic = doc.createElement(element.tagName)
+        val peer: dynamic = if (element.isSvgNamespace) {
+            doc.createElementNS("http://www.w3.org/2000/svg", element.tagName)
+        } else {
+            doc.createElement(element.tagName)
+        }
         peer.__genericUiModel = element
         element.browserPeer = peer
         ensurePopupCaptureListenersInstalled()
@@ -105,8 +113,14 @@ actual object WebBrowserDomBridge {
         if (el == null) return false
         if ((el.isContentEditable as? Boolean) == true) return true
         val rawTag = (el.tagName as? String)?.lowercase() ?: return false
-        if (rawTag == "textarea" || rawTag == "select") return true
+        if (rawTag == "textarea") {
+            return (el.readOnly as? Boolean) != true && (el.disabled as? Boolean) != true
+        }
+        if (rawTag == "select") {
+            return (el.disabled as? Boolean) != true
+        }
         if (rawTag == "input") {
+            if ((el.readOnly as? Boolean) == true || (el.disabled as? Boolean) == true) return false
             val attrType = js("(typeof el.getAttribute === 'function' ? el.getAttribute('type') : null)") as? String
             val rawType = (attrType ?: (el.type as? String) ?: "text").lowercase()
             return rawType != "button" &&
@@ -173,21 +187,20 @@ actual object WebBrowserDomBridge {
     }
 
     private fun attachInteractiveListeners(model: WebDomElement, peer: dynamic) {
+        val stopDomPropagationIfStopped: (dynamic, Boolean) -> Unit = { ev, stopped ->
+            if (stopped && ev != null && js("typeof ev.stopPropagation === 'function'") as Boolean) {
+                ev.stopPropagation()
+            }
+        }
         peer.addEventListener("click", { ev: dynamic ->
             if (!model.disabled) {
                 val originModel = findNearestWebDomElement(ev?.target) ?: model
-                if (originModel !== model && ev?.__genericUiClickHandled == true) {
-                    return@addEventListener
-                }
                 val isModalContainer = model.tagName.equals("genericui:dialogwindow", ignoreCase = true) ||
                     model.tagName.equals("genericui:modal", ignoreCase = true) ||
                     model.classList.contains("modal") ||
                     model.enumClasses.contains("modal")
                 if (!isModalContainer || ev?.target === peer || originModel === model) {
                     model.dispatchFromBrowser("click", originModel)
-                    if (ev != null && model.hasActiveClickListener()) {
-                        ev.__genericUiClickHandled = true
-                    }
                 }
             }
         })
@@ -199,13 +212,13 @@ actual object WebBrowserDomBridge {
                 return@addEventListener
             }
             if (isEditableDomTarget(peer)) {
-                com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = true
+                com.nexustools.genericui.event.InputFocusManager.setEditableInputFocused(true, model)
             }
             model.dispatchFromBrowser("focus", null)
         })
         peer.addEventListener("blur", { _: dynamic ->
             if (isEditableDomTarget(peer)) {
-                com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = false
+                com.nexustools.genericui.event.InputFocusManager.setEditableInputFocused(false, model)
             }
             model.dispatchFromBrowser("blur", null)
         })
@@ -267,13 +280,13 @@ actual object WebBrowserDomBridge {
         peer.addEventListener("contextmenu", { event: dynamic ->
             if (!model.disabled && "contextmenu" in model.eventListeners) {
                 if (js("typeof event.preventDefault === 'function'") as Boolean) event.preventDefault()
-                if (js("typeof event.stopPropagation === 'function'") as Boolean) event.stopPropagation()
                 if (longPressTriggered) {
                     longPressTriggered = false
+                    stopDomPropagationIfStopped(event, true)
                 } else {
-                    val cx = (event.clientX as? Number)?.toInt() ?: 0
-                    val cy = (event.clientY as? Number)?.toInt() ?: 0
-                    model.dispatchEvent("contextmenu", "$cx,$cy")
+                    val pe = toPointerEvent(event, defaultButton = 2)
+                    model.dispatchFromBrowser("contextmenu", pe)
+                    stopDomPropagationIfStopped(event, pe.isPropagationStopped)
                 }
             }
         })
@@ -291,7 +304,10 @@ actual object WebBrowserDomBridge {
                         longPressTimer = null
                         if (!model.disabled && "contextmenu" in model.eventListeners) {
                             longPressTriggered = true
-                            model.dispatchEvent("contextmenu", "${touchStartX.toInt()},${touchStartY.toInt()}")
+                            model.dispatchEvent(
+                                "contextmenu",
+                                PointerEvent(x = touchStartX, y = touchStartY, button = 2)
+                            )
                         }
                     }, WebDomElement.LONG_PRESS_THRESHOLD_MS)
                 }
@@ -328,18 +344,21 @@ actual object WebBrowserDomBridge {
                 ensureGlobalWindowPointerDragBridge()
                 val pe = toPointerEvent(ev, defaultButton = 0)
                 model.dispatchFromBrowser("pointerdown", pe)
+                stopDomPropagationIfStopped(ev, pe.isPropagationStopped)
             }
         })
         peer.addEventListener("pointermove", { ev: dynamic ->
             if (!model.disabled) {
                 val pe = toPointerEvent(ev, defaultButton = 0)
                 model.dispatchFromBrowser("pointermove", pe)
+                stopDomPropagationIfStopped(ev, pe.isPropagationStopped)
             }
         })
         peer.addEventListener("pointerup", { ev: dynamic ->
             if (!model.disabled) {
                 val pe = toPointerEvent(ev, defaultButton = 0)
                 model.dispatchFromBrowser("pointerup", pe)
+                stopDomPropagationIfStopped(ev, pe.isPropagationStopped)
             }
         })
         peer.addEventListener("wheel", { ev: dynamic ->
@@ -347,10 +366,12 @@ actual object WebBrowserDomBridge {
             val dy = (ev.deltaY as? Number)?.toFloat() ?: 0f
             val cx = (ev.clientX as? Number)?.toFloat() ?: 0f
             val cy = (ev.clientY as? Number)?.toFloat() ?: 0f
-            model.dispatchFromBrowser("wheel", WheelEvent(dx, dy, cx, cy))
+            val we = WheelEvent(dx, dy, cx, cy)
+            model.dispatchFromBrowser("wheel", we)
+            stopDomPropagationIfStopped(ev, we.isPropagationStopped)
         })
         peer.addEventListener("keydown", { ev: dynamic ->
-            if (!model.disabled) {
+            if (!model.disabled && (ev?.__genericUiShortcutConsumed as? Boolean) != true) {
                 val isWindowTag = model.tagName.equals("genericui:window", ignoreCase = true)
                 if (isWindowTag) {
                     ev.__genericUiHandledByWindowPeer = true
@@ -361,6 +382,13 @@ actual object WebBrowserDomBridge {
                 if (hasListener) {
                     val ke = toKeyEvent(ev)
                     model.dispatchFromBrowser("keydown", ke)
+                    if (shouldPreventDefaultBrowserKeyEvent(ke) &&
+                        ev != null &&
+                        js("typeof ev.preventDefault === 'function'") as Boolean
+                    ) {
+                        ev.preventDefault()
+                    }
+                    stopDomPropagationIfStopped(ev, ke.isPropagationStopped)
                 }
             }
         })
@@ -376,6 +404,7 @@ actual object WebBrowserDomBridge {
                 if (hasListener) {
                     val ke = toKeyEvent(ev)
                     model.dispatchFromBrowser("keyup", ke)
+                    stopDomPropagationIfStopped(ev, ke.isPropagationStopped)
                 }
             }
         })
@@ -467,7 +496,8 @@ actual object WebBrowserDomBridge {
     private fun toKeyEvent(ev: dynamic): KeyEvent {
         val cached = ev?.__genericUiKeyEvent as? KeyEvent
         if (cached != null) return cached
-        val key = (ev?.key as? String) ?: ""
+        val rawKey = (ev?.key as? String) ?: ""
+        val key = KeyEvent.normalizeKeyName(rawKey).ifEmpty { rawKey }
         val code = (ev?.code as? String) ?: key
         val shift = (ev?.shiftKey as? Boolean) ?: false
         val ctrl = (ev?.ctrlKey as? Boolean) ?: false
@@ -476,7 +506,10 @@ actual object WebBrowserDomBridge {
         val repeat = (ev?.repeat as? Boolean) ?: false
         val doc: dynamic = if (isBrowserEnvironment) js("document") else null
         val isEditable = isEditableDomTarget(ev?.target) || isEditableDomTarget(doc?.activeElement)
-        com.nexustools.genericui.event.InputFocusManager.isNativeTextInputFocused = isEditable
+        com.nexustools.genericui.event.InputFocusManager.setEditableInputFocused(
+            isEditable,
+            ACTIVE_ELEMENT_EDITABLE_TOKEN
+        )
         val created = KeyEvent(
             key = key,
             code = code,
@@ -504,7 +537,12 @@ actual object WebBrowserDomBridge {
 
     actual fun syncClassName(element: WebDomElement, className: String) {
         val peer: dynamic = element.browserPeer ?: return
-        peer.className = element.getEffectiveDomClassName()
+        val effective = element.getEffectiveDomClassName()
+        if (element.isSvgNamespace) {
+            peer.setAttribute("class", effective)
+        } else {
+            peer.className = effective
+        }
     }
 
     actual fun syncStyle(element: WebDomElement, property: String, value: String?, important: Boolean) {
@@ -1347,21 +1385,31 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun showConfirm(message: String): Boolean {
-        if (!isBrowserEnvironment) return true
-        val win: dynamic = js("window")
-        if (js("typeof win.confirm === 'function'") as Boolean) {
-            return (win.confirm(message) as? Boolean) ?: true
+        if (!isBrowserEnvironment) return false
+        return try {
+            val win: dynamic = js("window")
+            if (js("typeof win.confirm === 'function'") as Boolean) {
+                (win.confirm(message) as? Boolean) ?: false
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
         }
-        return true
     }
 
     actual fun showPrompt(message: String, defaultValue: String): String? {
-        if (!isBrowserEnvironment) return defaultValue
-        val win: dynamic = js("window")
-        if (js("typeof win.prompt === 'function'") as Boolean) {
-            return win.prompt(message, defaultValue) as? String
+        if (!isBrowserEnvironment) return null
+        return try {
+            val win: dynamic = js("window")
+            if (js("typeof win.prompt === 'function'") as Boolean) {
+                win.prompt(message, defaultValue) as? String
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
         }
-        return defaultValue
     }
 
     actual val hasLocalStorage: Boolean
@@ -1381,14 +1429,17 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun localStorageSetItem(key: String, value: String): Boolean {
-        headlessLocalStorage[key] = value
-        if (!hasLocalStorage) return true
+        if (!hasLocalStorage) {
+            headlessLocalStorage[key] = value
+            return true
+        }
         return try {
             val ls: dynamic = js("window.localStorage")
             ls.setItem(key, value)
+            headlessLocalStorage[key] = value
             true
         } catch (_: Throwable) {
-            true
+            false
         }
     }
 
@@ -1400,19 +1451,22 @@ actual object WebBrowserDomBridge {
             ls.removeItem(key)
             true
         } catch (_: Throwable) {
-            existedInHeadless
+            false
         }
     }
 
     actual fun localStorageClear(): Boolean {
-        headlessLocalStorage.clear()
-        if (!hasLocalStorage) return true
+        if (!hasLocalStorage) {
+            headlessLocalStorage.clear()
+            return true
+        }
         return try {
             val ls: dynamic = js("window.localStorage")
             ls.clear()
+            headlessLocalStorage.clear()
             true
         } catch (_: Throwable) {
-            true
+            false
         }
     }
 
@@ -1451,8 +1505,16 @@ actual object WebBrowserDomBridge {
     private var headlessLocationSearch: String? = null
     private val headlessPopStateListeners = mutableListOf<(String, Int?, String?) -> Unit>()
 
+    actual fun resetSimulatedHistoryState() {
+        headlessHistoryEntries.clear()
+        headlessHistoryCursor = -1
+        headlessCurrentHash = ""
+        headlessLocationSearch = null
+        headlessPopStateListeners.clear()
+    }
+
     actual fun getLocationHash(): String {
-        if (!isBrowserEnvironment) return headlessCurrentHash
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) return headlessCurrentHash
         return try {
             val raw = (js("window.location.hash") as? String).orEmpty()
             raw.removePrefix("#")
@@ -1478,7 +1540,7 @@ actual object WebBrowserDomBridge {
     actual fun setLocationHash(hash: String) {
         val clean = hash.removePrefix("#")
         headlessCurrentHash = clean
-        if (!isBrowserEnvironment) {
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) {
             val state = getCurrentHistoryState()
             for (listener in headlessPopStateListeners.toList()) {
                 listener(clean, state.first, state.second)
@@ -1501,7 +1563,7 @@ actual object WebBrowserDomBridge {
         }
         headlessHistoryEntries.add(Triple(clean, historyIndex, stateJson))
         headlessHistoryCursor = headlessHistoryEntries.lastIndex
-        if (!isBrowserEnvironment) return
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) return
         try {
             val win: dynamic = js("window")
             val stateObj: dynamic = js("({})")
@@ -1524,7 +1586,7 @@ actual object WebBrowserDomBridge {
             headlessHistoryEntries.add(Triple(clean, historyIndex, stateJson))
             headlessHistoryCursor = headlessHistoryEntries.lastIndex
         }
-        if (!isBrowserEnvironment) return
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) return
         try {
             val win: dynamic = js("window")
             val stateObj: dynamic = js("({})")
@@ -1539,7 +1601,7 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun historyBack(): Boolean {
-        if (!isBrowserEnvironment) {
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) {
             if (headlessHistoryCursor <= 0) return false
             headlessHistoryCursor -= 1
             val entry = headlessHistoryEntries[headlessHistoryCursor]
@@ -1559,7 +1621,7 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun historyForward(): Boolean {
-        if (!isBrowserEnvironment) {
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) {
             if (headlessHistoryCursor + 1 >= headlessHistoryEntries.size) return false
             headlessHistoryCursor += 1
             val entry = headlessHistoryEntries[headlessHistoryCursor]
@@ -1579,7 +1641,7 @@ actual object WebBrowserDomBridge {
     }
 
     actual fun getCurrentHistoryState(): Pair<Int?, String?> {
-        if (!isBrowserEnvironment) {
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) {
             val entry = headlessHistoryEntries.getOrNull(headlessHistoryCursor) ?: return null to null
             return entry.second to entry.third
         }
@@ -1600,7 +1662,7 @@ actual object WebBrowserDomBridge {
 
     actual fun registerPopStateListener(onPopState: (routeHash: String, historyIndex: Int?, stateJson: String?) -> Unit) {
         headlessPopStateListeners.add(onPopState)
-        if (!isBrowserEnvironment) return
+        if (!isBrowserEnvironment || forceSimulatedHistoryInTest) return
         try {
             val win: dynamic = js("window")
             win.addEventListener("popstate", { ev: dynamic ->
@@ -2082,7 +2144,10 @@ actual object WebBrowserDomBridge {
             val doc: dynamic = js("document")
             val target: dynamic = element?.browserPeer ?: doc.documentElement
             if (target != null && js("typeof target.requestFullscreen === 'function'") as Boolean) {
-                target.requestFullscreen()
+                val promise: dynamic = target.requestFullscreen()
+                if (promise != null && js("typeof promise.catch === 'function'") as Boolean) {
+                    promise.catch { _: dynamic -> Unit }
+                }
                 true
             } else {
                 false
@@ -2098,7 +2163,10 @@ actual object WebBrowserDomBridge {
         return try {
             val doc: dynamic = js("document")
             if (doc.fullscreenElement != null && js("typeof doc.exitFullscreen === 'function'") as Boolean) {
-                doc.exitFullscreen()
+                val promise: dynamic = doc.exitFullscreen()
+                if (promise != null && js("typeof promise.catch === 'function'") as Boolean) {
+                    promise.catch { _: dynamic -> Unit }
+                }
             }
             true
         } catch (_: Throwable) {
@@ -2637,20 +2705,29 @@ actual object WebBrowserDomBridge {
 
     actual fun registerWindowKeyEvents(
         onKeyDown: (com.nexustools.genericui.event.KeyEvent) -> Unit,
-        onKeyUp: (com.nexustools.genericui.event.KeyEvent) -> Unit
+        onKeyUp: (com.nexustools.genericui.event.KeyEvent) -> Unit,
+        onShortcutKeyDown: ((com.nexustools.genericui.event.KeyEvent) -> Boolean)?
     ) {
         if (!isBrowserEnvironment) return
-        val dispatchDown: (dynamic) -> Unit = { ev ->
-            onKeyDown(toKeyEvent(ev))
+        val dispatchShortcut: (dynamic) -> Boolean = { ev ->
+            val ke = toKeyEvent(ev)
+            val consumed = onShortcutKeyDown?.invoke(ke) ?: false
+            consumed || shouldPreventDefaultBrowserKeyEvent(ke)
+        }
+        val dispatchDown: (dynamic) -> Boolean = { ev ->
+            val ke = toKeyEvent(ev)
+            onKeyDown(ke)
+            shouldPreventDefaultBrowserKeyEvent(ke)
         }
         val dispatchUp: (dynamic) -> Unit = { ev ->
             onKeyUp(toKeyEvent(ev))
         }
         js(
             """
-            (function(downCb, upCb) {
+            (function(shortcutCb, downCb, upCb) {
                 var win = typeof window !== 'undefined' ? window : null;
                 if (!win) return;
+                win.__genericUiShortcutKeyDownCb = shortcutCb;
                 win.__genericUiWindowKeyDownCb = downCb;
                 win.__genericUiWindowKeyUpCb = upCb;
                 if (win.__genericUiWindowKeysInstalled) return;
@@ -2659,10 +2736,13 @@ actual object WebBrowserDomBridge {
                     if (!el || !el.tagName) return false;
                     if (el.isContentEditable) return true;
                     var tag = String(el.tagName).toLowerCase();
-                    if (tag === 'textarea' || tag === 'select') return true;
+                    if (tag === 'textarea') return !el.readOnly && !el.disabled;
+                    if (tag === 'select') return !el.disabled;
                     if (tag === 'input') {
+                        if (el.readOnly || el.disabled) return false;
                         var t = String(el.getAttribute('type') || el.type || 'text').toLowerCase();
-                        return t !== 'range' && t !== 'button' && t !== 'checkbox' && t !== 'radio';
+                        return t !== 'range' && t !== 'button' && t !== 'checkbox' && t !== 'radio' &&
+                            t !== 'submit' && t !== 'reset' && t !== 'file' && t !== 'color' && t !== 'image';
                     }
                     return false;
                 };
@@ -2674,34 +2754,35 @@ actual object WebBrowserDomBridge {
                     }
                     return false;
                 };
-                var isMediaPlayerKey = function(ev) {
-                    if (ev.ctrlKey || ev.altKey || ev.metaKey) return false;
-                    var k = String(ev.key || '');
-                    var c = String(ev.code || '');
-                    return k === ' ' || c === 'Space' ||
-                        k === 'ArrowLeft' || k === 'ArrowRight' || k === 'ArrowUp' || k === 'ArrowDown';
-                };
                 win.addEventListener('keydown', function(ev) {
-                    if (isModalActive() || isEditableTarget(ev.target)) return;
-                    if (isMediaPlayerKey(ev)) {
-                        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                    if (isModalActive()) return;
+                    if (typeof win.__genericUiShortcutKeyDownCb === 'function') {
+                        if (win.__genericUiShortcutKeyDownCb(ev)) {
+                            ev.__genericUiShortcutConsumed = true;
+                            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                            if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+                        }
                     }
                 }, true);
                 win.addEventListener('keydown', function(ev) {
-                    if (ev.__genericUiHandledByWindowPeer) return;
-                    if (isModalActive() || isEditableTarget(ev.target)) return;
+                    if (ev.__genericUiShortcutConsumed || ev.__genericUiHandledByWindowPeer) return;
+                    var doc = typeof document !== 'undefined' ? document : null;
+                    if (isModalActive() || isEditableTarget(ev.target) || (doc && isEditableTarget(doc.activeElement))) return;
                     if (typeof win.__genericUiWindowKeyDownCb === 'function') {
-                        win.__genericUiWindowKeyDownCb(ev);
+                        if (win.__genericUiWindowKeyDownCb(ev) && typeof ev.preventDefault === 'function') {
+                            ev.preventDefault();
+                        }
                     }
                 }, false);
                 win.addEventListener('keyup', function(ev) {
                     if (ev.__genericUiHandledByWindowPeer) return;
-                    if (isModalActive() || isEditableTarget(ev.target)) return;
+                    var doc = typeof document !== 'undefined' ? document : null;
+                    if (isModalActive() || isEditableTarget(ev.target) || (doc && isEditableTarget(doc.activeElement))) return;
                     if (typeof win.__genericUiWindowKeyUpCb === 'function') {
                         win.__genericUiWindowKeyUpCb(ev);
                     }
                 }, false);
-            })(dispatchDown, dispatchUp)
+            })(dispatchShortcut, dispatchDown, dispatchUp)
             """
         )
     }
@@ -3200,61 +3281,58 @@ actual object WebBrowserDomBridge {
     actual fun setScreenWakeLockEnabled(enabled: Boolean) {
         screenWakeLockDesiredState = enabled
         if (!isBrowserEnvironment) return
-        try {
-            js(
-                """
-                (function(want) {
-                    if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-                    var win = window;
-                    win.__genericUiWakeLockDesired = !!want;
-                    var acquireWakeSentinel = function() {
-                        if (!win.__genericUiWakeLockDesired) return;
-                        if (win.__genericUiWakeSentinel && !win.__genericUiWakeSentinel.released) return;
-                        if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') return;
-                        var wl = navigator.wakeLock;
-                        if (!wl || typeof wl.request !== 'function') return;
-                        try {
-                            var p = wl.request('screen');
-                            if (p && typeof p.then === 'function') {
-                                p.then(function(sentinel) {
-                                    if (!win.__genericUiWakeLockDesired) {
-                                        try { sentinel.release(); } catch (_e) {}
-                                        return;
-                                    }
-                                    win.__genericUiWakeSentinel = sentinel;
-                                    if (sentinel && typeof sentinel.addEventListener === 'function') {
-                                        sentinel.addEventListener('release', function() {
-                                            if (win.__genericUiWakeSentinel === sentinel) {
-                                                win.__genericUiWakeSentinel = null;
-                                            }
-                                        });
-                                    }
-                                }).catch(function(_err) {});
-                            }
-                        } catch (_err) {}
-                    };
-                    if (!win.__genericUiWakeLockVisInstalled && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-                        win.__genericUiWakeLockVisInstalled = true;
-                        document.addEventListener('visibilitychange', function() {
-                            if (win.__genericUiWakeLockDesired && document.visibilityState === 'visible') {
-                                acquireWakeSentinel();
-                            }
-                        });
-                    }
-                    if (want) {
-                        acquireWakeSentinel();
-                    } else {
-                        var active = win.__genericUiWakeSentinel;
-                        win.__genericUiWakeSentinel = null;
-                        if (active && typeof active.release === 'function') {
-                            try { active.release(); } catch (_e) {}
+        js(
+            """
+            (function(want) {
+                if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+                var win = window;
+                win.__genericUiWakeLockDesired = !!want;
+                var acquireWakeSentinel = function() {
+                    if (!win.__genericUiWakeLockDesired) return;
+                    if (win.__genericUiWakeSentinel && !win.__genericUiWakeSentinel.released) return;
+                    if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') return;
+                    var wl = navigator.wakeLock;
+                    if (!wl || typeof wl.request !== 'function') return;
+                    try {
+                        var p = wl.request('screen');
+                        if (p && typeof p.then === 'function') {
+                            p.then(function(sentinel) {
+                                if (!win.__genericUiWakeLockDesired) {
+                                    try { sentinel.release(); } catch (_e) {}
+                                    return;
+                                }
+                                win.__genericUiWakeSentinel = sentinel;
+                                if (sentinel && typeof sentinel.addEventListener === 'function') {
+                                    sentinel.addEventListener('release', function() {
+                                        if (win.__genericUiWakeSentinel === sentinel) {
+                                            win.__genericUiWakeSentinel = null;
+                                        }
+                                    });
+                                }
+                            }).catch(function(_err) {});
                         }
+                    } catch (_err) {}
+                };
+                if (!win.__genericUiWakeLockVisInstalled && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+                    win.__genericUiWakeLockVisInstalled = true;
+                    document.addEventListener('visibilitychange', function() {
+                        if (win.__genericUiWakeLockDesired && document.visibilityState === 'visible') {
+                            acquireWakeSentinel();
+                        }
+                    });
+                }
+                if (want) {
+                    acquireWakeSentinel();
+                } else {
+                    var active = win.__genericUiWakeSentinel;
+                    win.__genericUiWakeSentinel = null;
+                    if (active && typeof active.release === 'function') {
+                        try { active.release(); } catch (_e) {}
                     }
-                })(enabled)
-                """
-            )
-        } catch (_: Throwable) {
-        }
+                }
+            })(enabled)
+            """
+        )
     }
 
     actual fun hasNavigatorClipboardApi(): Boolean {
@@ -3345,6 +3423,571 @@ actual object WebBrowserDomBridge {
             )
         } catch (_: Throwable) {
             onComplete()
+        }
+    }
+
+    actual fun currentEpochMillis(): Long =
+        (js("Date.now()") as Number).toLong()
+
+    actual val hasIndexedDb: Boolean
+        get() = isBrowserEnvironment && (js(
+            "typeof window.indexedDB !== 'undefined' && window.indexedDB !== null && typeof window.indexedDB.open === 'function'"
+        ) as Boolean)
+
+    private fun bytesToJsUint8Array(bytes: ByteArray): dynamic {
+        val len = bytes.size
+        val u8: dynamic = js("new Uint8Array(len)")
+        for (i in 0 until len) {
+            u8[i] = bytes[i].toInt() and 0xFF
+        }
+        return u8
+    }
+
+    private fun jsBufferLikeToByteArray(raw: dynamic): ByteArray? {
+        if (raw == null) return null
+        val u8: dynamic = if (js("raw instanceof Uint8Array") as Boolean) {
+            raw
+        } else if (js("raw instanceof ArrayBuffer") as Boolean) {
+            js("new Uint8Array(raw)")
+        } else if (js("raw && raw.buffer instanceof ArrayBuffer && typeof raw.byteLength === 'number'") as Boolean) {
+            val off = (raw.byteOffset as? Number)?.toInt() ?: 0
+            val blen = (raw.byteLength as? Number)?.toInt() ?: 0
+            js("new Uint8Array(raw.buffer, off, blen)")
+        } else {
+            return null
+        }
+        val len = (u8.length as? Number)?.toInt() ?: return null
+        return ByteArray(len) { idx -> ((u8[idx] as Number).toInt() and 0xFF).toByte() }
+    }
+
+    private fun ensureUserDirRegistry(): dynamic {
+        val g: dynamic = js("typeof window !== 'undefined' ? window : globalThis")
+        if (g.__genericUiUserDirIdbState == null) {
+            g.__genericUiUserDirIdbState = js("({})")
+        }
+        return g.__genericUiUserDirIdbState
+    }
+
+    actual fun ensureUserDirBrowserIndexedDb(
+        dbName: String,
+        onHydratedEntry: (storeName: String, key: String, bytes: ByteArray) -> Unit
+    ): Boolean {
+        if (!hasIndexedDb) return false
+        return try {
+            val registry: dynamic = ensureUserDirRegistry()
+            val existing: dynamic = registry[dbName]
+            if (existing != null) {
+                return existing.failed != true
+            }
+            val onHydrate: (String, String, dynamic) -> Unit = { storeName, key, rawVal ->
+                val bytes = jsBufferLikeToByteArray(rawVal)
+                if (bytes != null) {
+                    onHydratedEntry(storeName, key, bytes)
+                }
+            }
+            val state: dynamic = js(
+                """
+                (function(name, hydrateCb) {
+                    var entry = { db: null, failed: false, queue: [], opening: true };
+                    var flushQueue = function() {
+                        if (!entry.db || entry.failed) return;
+                        while (entry.queue.length > 0) {
+                            var op = entry.queue.shift();
+                            try {
+                                op(entry.db);
+                            } catch (_err) {
+                                entry.failed = true;
+                                break;
+                            }
+                        }
+                    };
+                    try {
+                        var req = window.indexedDB.open(name, 1);
+                        req.onupgradeneeded = function() {
+                            var db = req.result;
+                            if (!db.objectStoreNames.contains('config')) db.createObjectStore('config');
+                            if (!db.objectStoreNames.contains('cache')) db.createObjectStore('cache');
+                        };
+                        req.onsuccess = function() {
+                            entry.db = req.result;
+                            entry.opening = false;
+                            try {
+                                var stores = ['config', 'cache'];
+                                var tx = entry.db.transaction(stores, 'readonly');
+                                for (var s = 0; s < stores.length; s++) {
+                                    (function(sn) {
+                                        if (!entry.db.objectStoreNames.contains(sn)) return;
+                                        var cursorReq = tx.objectStore(sn).openCursor();
+                                        cursorReq.onsuccess = function() {
+                                            var cur = cursorReq.result;
+                                            if (cur) {
+                                                hydrateCb(sn, String(cur.key), cur.value);
+                                                cur.continue();
+                                            }
+                                        };
+                                    })(stores[s]);
+                                }
+                            } catch (_hydrateErr) {}
+                            flushQueue();
+                        };
+                        req.onerror = function() {
+                            entry.opening = false;
+                            entry.failed = true;
+                        };
+                        req.onblocked = function() {
+                            entry.opening = false;
+                            entry.failed = true;
+                        };
+                    } catch (_openErr) {
+                        entry.opening = false;
+                        entry.failed = true;
+                    }
+                    return entry;
+                })(dbName, onHydrate)
+                """
+            )
+            registry[dbName] = state
+            state.failed != true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    actual fun hasUserDirBrowserError(dbName: String): Boolean {
+        if (!hasIndexedDb) return false
+        val registry: dynamic = ensureUserDirRegistry()
+        val entry: dynamic = registry[dbName] ?: return false
+        return entry.failed == true
+    }
+
+    private fun runOrEnqueueUserDirOp(dbName: String, op: (dynamic) -> Unit): Boolean {
+        if (!hasIndexedDb) return false
+        if (!ensureUserDirBrowserIndexedDb(dbName) { store, key, bytes ->
+                hydrateUserDirEntry(dbName, store, key, bytes)
+            }
+        ) {
+            return false
+        }
+        val registry: dynamic = ensureUserDirRegistry()
+        val entry: dynamic = registry[dbName] ?: return false
+        if (entry.failed == true) return false
+        val db: dynamic = entry.db
+        if (db != null) {
+            return try {
+                op(db)
+                entry.failed != true
+            } catch (_: Throwable) {
+                entry.failed = true
+                false
+            }
+        }
+        entry.queue.push(op)
+        return true
+    }
+
+    actual fun enqueueUserDirBrowserPut(dbName: String, storeName: String, key: String, bytes: ByteArray): Boolean {
+        val u8: dynamic = bytesToJsUint8Array(bytes)
+        return runOrEnqueueUserDirOp(dbName) { db ->
+            val tx: dynamic = db.transaction(storeName, "readwrite")
+            tx.onerror = { _: dynamic ->
+                val entry: dynamic = ensureUserDirRegistry()[dbName]
+                if (entry != null) entry.failed = true
+            }
+            tx.onabort = { _: dynamic ->
+                val entry: dynamic = ensureUserDirRegistry()[dbName]
+                if (entry != null) entry.failed = true
+            }
+            tx.objectStore(storeName).put(u8, key)
+        }
+    }
+
+    actual fun enqueueUserDirBrowserDelete(dbName: String, storeName: String, key: String): Boolean =
+        runOrEnqueueUserDirOp(dbName) { db ->
+            val tx: dynamic = db.transaction(storeName, "readwrite")
+            tx.onerror = { _: dynamic ->
+                val entry: dynamic = ensureUserDirRegistry()[dbName]
+                if (entry != null) entry.failed = true
+            }
+            tx.objectStore(storeName).delete(key)
+        }
+
+    actual fun enqueueUserDirBrowserClear(dbName: String, storeName: String): Boolean =
+        runOrEnqueueUserDirOp(dbName) { db ->
+            val tx: dynamic = db.transaction(storeName, "readwrite")
+            tx.onerror = { _: dynamic ->
+                val entry: dynamic = ensureUserDirRegistry()[dbName]
+                if (entry != null) entry.failed = true
+            }
+            tx.objectStore(storeName).clear()
+        }
+
+    private suspend fun openIdbDatabase(dbName: String, ensureStore: String? = null, requestedVersion: Int = 1): dynamic =
+        suspendCancellableCoroutine { cont ->
+            val safeVer = requestedVersion.coerceAtLeast(1)
+            val onReady: (dynamic) -> Unit = { db ->
+                if (cont.isActive) cont.resume(db)
+            }
+            val onFail: (String) -> Unit = { msg ->
+                if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+            }
+            js(
+                """
+                (function(name, storeToEnsure, minVer, resolve, reject) {
+                    try {
+                        var req = window.indexedDB.open(name);
+                        req.onupgradeneeded = function() {
+                            var db = req.result;
+                            if (storeToEnsure && !db.objectStoreNames.contains(storeToEnsure)) {
+                                db.createObjectStore(storeToEnsure);
+                            }
+                        };
+                        req.onsuccess = function() {
+                            var db = req.result;
+                            var needsStore = storeToEnsure && !db.objectStoreNames.contains(storeToEnsure);
+                            var needsUpgrade = (db.version | 0) < minVer;
+                            if (!needsStore && !needsUpgrade) {
+                                resolve(db);
+                                return;
+                            }
+                            var nextVer = Math.max((db.version | 0) + 1, minVer);
+                            db.close();
+                            var upReq = window.indexedDB.open(name, nextVer);
+                            upReq.onupgradeneeded = function() {
+                                var upDb = upReq.result;
+                                if (storeToEnsure && !upDb.objectStoreNames.contains(storeToEnsure)) {
+                                    upDb.createObjectStore(storeToEnsure);
+                                }
+                            };
+                            upReq.onsuccess = function() { resolve(upReq.result); };
+                            upReq.onerror = function() { reject('IndexedDB upgrade failed for ' + name); };
+                            upReq.onblocked = function() { reject('IndexedDB upgrade blocked for ' + name); };
+                        };
+                        req.onerror = function() { reject('IndexedDB open failed for ' + name); };
+                        req.onblocked = function() { reject('IndexedDB open blocked for ' + name); };
+                    } catch (err) {
+                        reject('IndexedDB error: ' + String(err));
+                    }
+                })(dbName, ensureStore, safeVer, onReady, onFail)
+                """
+            )
+        }
+
+    actual suspend fun browserIdbDatabaseEnsureTable(
+        indexedDbName: String,
+        storeName: String,
+        version: Int
+    ): Boolean {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = storeName, requestedVersion = version)
+        db.close()
+        return true
+    }
+
+    actual suspend fun browserIdbDatabasePutRecord(
+        indexedDbName: String,
+        storeName: String,
+        key: String,
+        encodedRecord: ByteArray
+    ): Boolean {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = storeName)
+        val u8: dynamic = bytesToJsUint8Array(encodedRecord)
+        return try {
+            suspendCancellableCoroutine { cont ->
+                val onDone: () -> Unit = { if (cont.isActive) cont.resume(true) }
+                val onFail: (String) -> Unit = { msg ->
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                }
+                js(
+                    """
+                    (function(dbRef, sn, k, val, resolve, reject) {
+                        try {
+                            var tx = dbRef.transaction(sn, 'readwrite');
+                            tx.oncomplete = function() { resolve(); };
+                            tx.onerror = function() { reject('IndexedDB put failed'); };
+                            tx.onabort = function() { reject('IndexedDB put aborted'); };
+                            tx.objectStore(sn).put(val, k);
+                        } catch (err) {
+                            reject('IndexedDB put error: ' + String(err));
+                        }
+                    })(db, storeName, key, u8, onDone, onFail)
+                    """
+                )
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseGetRecord(
+        indexedDbName: String,
+        storeName: String,
+        key: String
+    ): ByteArray? {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = null)
+        return try {
+            if (!(db.objectStoreNames.contains(storeName) as Boolean)) {
+                return null
+            }
+            suspendCancellableCoroutine { cont ->
+                val onDone: (dynamic) -> Unit = { raw ->
+                    if (cont.isActive) cont.resume(jsBufferLikeToByteArray(raw))
+                }
+                val onFail: (String) -> Unit = { msg ->
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                }
+                js(
+                    """
+                    (function(dbRef, sn, k, resolve, reject) {
+                        try {
+                            var tx = dbRef.transaction(sn, 'readonly');
+                            var req = tx.objectStore(sn).get(k);
+                            req.onsuccess = function() { resolve(req.result === undefined ? null : req.result); };
+                            req.onerror = function() { reject('IndexedDB get failed'); };
+                        } catch (err) {
+                            reject('IndexedDB get error: ' + String(err));
+                        }
+                    })(db, storeName, key, onDone, onFail)
+                    """
+                )
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseGetAllRecords(
+        indexedDbName: String,
+        storeName: String
+    ): List<ByteArray> {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = null)
+        return try {
+            if (!(db.objectStoreNames.contains(storeName) as Boolean)) {
+                return emptyList()
+            }
+            suspendCancellableCoroutine { cont ->
+                val onDone: (dynamic) -> Unit = { arr ->
+                    val len = (arr?.length as? Number)?.toInt() ?: 0
+                    val out = ArrayList<ByteArray>(len)
+                    for (i in 0 until len) {
+                        jsBufferLikeToByteArray(arr[i])?.let { out.add(it) }
+                    }
+                    if (cont.isActive) cont.resume(out)
+                }
+                val onFail: (String) -> Unit = { msg ->
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                }
+                js(
+                    """
+                    (function(dbRef, sn, resolve, reject) {
+                        try {
+                            var tx = dbRef.transaction(sn, 'readonly');
+                            var req = tx.objectStore(sn).getAll();
+                            req.onsuccess = function() { resolve(req.result || []); };
+                            req.onerror = function() { reject('IndexedDB getAll failed'); };
+                        } catch (err) {
+                            reject('IndexedDB getAll error: ' + String(err));
+                        }
+                    })(db, storeName, onDone, onFail)
+                    """
+                )
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseDeleteRecord(
+        indexedDbName: String,
+        storeName: String,
+        key: String
+    ): Boolean {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = null)
+        return try {
+            if (!(db.objectStoreNames.contains(storeName) as Boolean)) {
+                return false
+            }
+            suspendCancellableCoroutine { cont ->
+                val onDone: (Boolean) -> Unit = { removed ->
+                    if (cont.isActive) cont.resume(removed)
+                }
+                val onFail: (String) -> Unit = { msg ->
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                }
+                js(
+                    """
+                    (function(dbRef, sn, k, resolve, reject) {
+                        try {
+                            var tx = dbRef.transaction(sn, 'readwrite');
+                            var store = tx.objectStore(sn);
+                            var existed = false;
+                            var keyReq = store.getKey(k);
+                            keyReq.onsuccess = function() {
+                                existed = keyReq.result !== undefined;
+                                if (existed) store.delete(k);
+                            };
+                            tx.oncomplete = function() { resolve(existed); };
+                            tx.onerror = function() { reject('IndexedDB delete failed'); };
+                            tx.onabort = function() { reject('IndexedDB delete aborted'); };
+                        } catch (err) {
+                            reject('IndexedDB delete error: ' + String(err));
+                        }
+                    })(db, storeName, key, onDone, onFail)
+                    """
+                )
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseKeys(
+        indexedDbName: String,
+        storeName: String,
+        prefix: String
+    ): List<String> {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = null)
+        return try {
+            if (!(db.objectStoreNames.contains(storeName) as Boolean)) {
+                return emptyList()
+            }
+            suspendCancellableCoroutine { cont ->
+                val onDone: (dynamic) -> Unit = { arr ->
+                    val len = (arr?.length as? Number)?.toInt() ?: 0
+                    val out = ArrayList<String>(len)
+                    for (i in 0 until len) {
+                        val k = arr[i]?.toString() ?: continue
+                        if (prefix.isEmpty() || k.startsWith(prefix)) {
+                            out.add(k)
+                        }
+                    }
+                    if (cont.isActive) cont.resume(out)
+                }
+                val onFail: (String) -> Unit = { msg ->
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                }
+                js(
+                    """
+                    (function(dbRef, sn, resolve, reject) {
+                        try {
+                            var tx = dbRef.transaction(sn, 'readonly');
+                            var req = tx.objectStore(sn).getAllKeys();
+                            req.onsuccess = function() { resolve(req.result || []); };
+                            req.onerror = function() { reject('IndexedDB getAllKeys failed'); };
+                        } catch (err) {
+                            reject('IndexedDB getAllKeys error: ' + String(err));
+                        }
+                    })(db, storeName, onDone, onFail)
+                    """
+                )
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseClearTable(
+        indexedDbName: String,
+        storeName: String
+    ): Int {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = null)
+        return try {
+            if (!(db.objectStoreNames.contains(storeName) as Boolean)) {
+                return 0
+            }
+            suspendCancellableCoroutine { cont ->
+                val onDone: (Int) -> Unit = { count ->
+                    if (cont.isActive) cont.resume(count)
+                }
+                val onFail: (String) -> Unit = { msg ->
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+                }
+                js(
+                    """
+                    (function(dbRef, sn, resolve, reject) {
+                        try {
+                            var tx = dbRef.transaction(sn, 'readwrite');
+                            var store = tx.objectStore(sn);
+                            var count = 0;
+                            var cntReq = store.count();
+                            cntReq.onsuccess = function() {
+                                count = cntReq.result | 0;
+                                store.clear();
+                            };
+                            tx.oncomplete = function() { resolve(count); };
+                            tx.onerror = function() { reject('IndexedDB clear failed'); };
+                            tx.onabort = function() { reject('IndexedDB clear aborted'); };
+                        } catch (err) {
+                            reject('IndexedDB clear error: ' + String(err));
+                        }
+                    })(db, storeName, onDone, onFail)
+                    """
+                )
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseDropTable(
+        indexedDbName: String,
+        storeName: String
+    ): Boolean {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = null)
+        if (!(db.objectStoreNames.contains(storeName) as Boolean)) {
+            db.close()
+            return false
+        }
+        val nextVer = ((db.version as? Number)?.toInt() ?: 1) + 1
+        db.close()
+        return suspendCancellableCoroutine { cont ->
+            val onDone: (Boolean) -> Unit = { dropped ->
+                if (cont.isActive) cont.resume(dropped)
+            }
+            val onFail: (String) -> Unit = { msg ->
+                if (cont.isActive) cont.resumeWithException(IllegalStateException(msg))
+            }
+            js(
+                """
+                (function(name, sn, ver, resolve, reject) {
+                    try {
+                        var dropped = false;
+                        var req = window.indexedDB.open(name, ver);
+                        req.onupgradeneeded = function() {
+                            var upDb = req.result;
+                            if (upDb.objectStoreNames.contains(sn)) {
+                                upDb.deleteObjectStore(sn);
+                                dropped = true;
+                            }
+                        };
+                        req.onsuccess = function() {
+                            req.result.close();
+                            resolve(dropped);
+                        };
+                        req.onerror = function() { reject('IndexedDB dropTable failed'); };
+                        req.onblocked = function() { reject('IndexedDB dropTable blocked'); };
+                    } catch (err) {
+                        reject('IndexedDB dropTable error: ' + String(err));
+                    }
+                })(indexedDbName, storeName, nextVer, onDone, onFail)
+                """
+            )
+        }
+    }
+
+    actual suspend fun browserIdbDatabaseTables(indexedDbName: String): List<String> {
+        val db: dynamic = openIdbDatabase(indexedDbName, ensureStore = null)
+        return try {
+            val names: dynamic = db.objectStoreNames
+            val len = (names?.length as? Number)?.toInt() ?: 0
+            val out = ArrayList<String>(len)
+            for (i in 0 until len) {
+                val n = (names.item(i) as? String) ?: continue
+                if (n.startsWith("tbl:")) {
+                    out.add(n.removePrefix("tbl:"))
+                }
+            }
+            out
+        } finally {
+            db.close()
         }
     }
 }

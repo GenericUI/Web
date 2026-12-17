@@ -8,7 +8,7 @@ import com.nexustools.genericui.nativeimpl.shell.ContextMenuNativeImpl
  * `<genericui:contextmenu class="dropdown-menu genericui-context-menu">`
  * positioned at `(x, y)` in viewport coordinates.
  */
-class WebContextMenuImpl :
+internal class WebContextMenuImpl :
     WebBaseContainerNativeImpl("genericui:contextmenu", "dropdown-menu genericui-context-menu"),
     ContextMenuNativeImpl<WebDomElement> {
 

@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
  * spacer padding for total scroll height), and unmounts/unloads DOM nodes as soon as items scroll out of view.
  * Also supports Android-style boundary overscroll stretch via [WebBrowserDomBridge.attachOverscrollStretch].
  */
-class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-grid"), LazyGridNativeImpl<WebDomElement> {
+internal class WebLazyGridImpl : WebBaseContainerNativeImpl("genericui:lazygrid", "lazy-grid"), LazyGridNativeImpl<WebDomElement> {
 
     private var columnsCount: Int = 3
     private var totalItemCount: Int = 0

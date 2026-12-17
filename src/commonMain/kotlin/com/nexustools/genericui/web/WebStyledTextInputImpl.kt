@@ -13,7 +13,7 @@ import com.nexustools.genericui.style.css.StyledVisualSpec
  * Bootstrap `.form-control` inputs) and supporting full [StyledVisualSpec] base, `:hover`,
  * `:focus`, `:active`, and `:disabled` visual state overrides cleanly.
  */
-class WebStyledTextInputImpl(
+internal class WebStyledTextInputImpl(
     multiline: Boolean = false,
     classPrefix: String = if (multiline) "styled-textarea" else "styled-textfield"
 ) : WebTextInputImpl(multiline = multiline, classPrefix = classPrefix), StyledTextInputNativeImpl<WebDomElement> {

@@ -7,7 +7,7 @@ import com.nexustools.genericui.nativeimpl.shell.MenuNativeImpl
  * Web implementation of [MenuNativeImpl] rendered as a Bootstrap 5 dropdown inside
  * `<genericui:menu class="nav-item dropdown genericui-menu">`.
  */
-class WebMenuImpl :
+internal class WebMenuImpl :
     WebBaseContainerNativeImpl("genericui:menu", "nav-item dropdown genericui-menu"),
     MenuNativeImpl<WebDomElement> {
 
@@ -81,8 +81,9 @@ class WebMenuImpl :
     override fun setIcon(icon: String?) {
         iconName = icon
         if (icon != null) {
-            nativeWidget.setAttribute("data-icon", icon)
-            toggleButton.setAttribute("data-icon", icon)
+            val iconAttr = if (icon.trim().startsWith("<")) "inline-svg" else icon
+            nativeWidget.setAttribute("data-icon", iconAttr)
+            toggleButton.setAttribute("data-icon", iconAttr)
         } else {
             nativeWidget.removeAttribute("data-icon")
             toggleButton.removeAttribute("data-icon")

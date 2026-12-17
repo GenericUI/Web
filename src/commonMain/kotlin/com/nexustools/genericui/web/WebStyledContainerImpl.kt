@@ -11,7 +11,7 @@ import com.nexustools.genericui.style.css.StyledVisualSpec
  * (`linear-gradient` / `radial-gradient`), borders, corner radii, padding, opacity, and
  * full `backdrop-filter` / pseudo-state resolution.
  */
-class WebStyledContainerImpl(
+internal class WebStyledContainerImpl(
     classPrefix: String = "styled-container",
     tagName: String = "genericui:styled-container"
 ) : WebContainerImpl(classPrefix, tagName), StyledContainerNativeImpl<WebDomElement> {

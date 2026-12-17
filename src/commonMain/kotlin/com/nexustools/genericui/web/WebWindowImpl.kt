@@ -86,10 +86,10 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
     private var menuBarImpl: MenuBarNativeImpl<*>? = null
     private var explicitNavBarImpl: NativeImpl<*>? = null
 
-    var synthesizedTitleNavbar: WebNavbarImpl? = null
+    internal var synthesizedTitleNavbar: WebNavbarImpl? = null
         private set
 
-    val activeNavbar: WebNavbarImpl?
+    internal val activeNavbar: WebNavbarImpl?
         get() = (explicitNavBarImpl as? WebNavbarImpl) ?: synthesizedTitleNavbar
 
     var forceBrowserEnvironmentForTest: Boolean? = null
@@ -178,6 +178,7 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
     private var lastNotifiedHeightPx: Int = -1
     private var onFocusListener: ((Boolean) -> Unit)? = null
     private var onCloseRequestedListener: (() -> Boolean)? = null
+    private var onShortcutKeyDownListener: ((KeyEvent) -> Boolean)? = null
 
     private var ownerWindowRef: WebWindowImpl? = null
     private var alwaysOnTopOfOwnerFlag: Boolean = false
@@ -210,14 +211,23 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
         }
         WebBrowserDomBridge.registerWindowKeyEvents(
             onKeyDown = { ke ->
-                val root = activeWindow?.nativeWidget ?: return@registerWindowKeyEvents
+                val activeWin = activeWindow ?: return@registerWindowKeyEvents
+                val root = activeWin.nativeWidget
                 root.dispatchFromBrowser("keydown", ke)
-                dispatchKeyEventToDescendants(root, "keydown", ke, isKeyDown = true)
+                if (!ke.isPropagationStopped) {
+                    activeWin.dispatchKeyEventToDescendants(root, "keydown", ke, isKeyDown = true)
+                }
             },
             onKeyUp = { ke ->
-                val root = activeWindow?.nativeWidget ?: return@registerWindowKeyEvents
+                val activeWin = activeWindow ?: return@registerWindowKeyEvents
+                val root = activeWin.nativeWidget
                 root.dispatchFromBrowser("keyup", ke)
-                dispatchKeyEventToDescendants(root, "keyup", ke, isKeyDown = false)
+                if (!ke.isPropagationStopped) {
+                    activeWin.dispatchKeyEventToDescendants(root, "keyup", ke, isKeyDown = false)
+                }
+            },
+            onShortcutKeyDown = { ke ->
+                activeWindow?.dispatchShortcutKeyDown(ke) ?: false
             }
         )
     }
@@ -321,7 +331,7 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
         )
 
     internal fun notifyPostLayoutResize() {
-        if (isNonMainModalWindow) return
+        if (isNonMainModalWindow || !isBrowserMainViewportWindow()) return
         val testSize = browserViewportSizeProviderForTest?.invoke()
         val vw = testSize?.width ?: WebBrowserDomBridge.getViewportWidth(windowSize.width)
         val vh = testSize?.height ?: WebBrowserDomBridge.getViewportHeight(windowSize.height)
@@ -996,5 +1006,23 @@ class WebWindowImpl : WebBaseContainerNativeImpl("genericui:window", "genericui-
 
     override fun setOnWindowCloseRequested(listener: (() -> Boolean)?) {
         onCloseRequestedListener = listener
+    }
+
+    override fun setOnShortcutKeyDown(listener: ((KeyEvent) -> Boolean)?) {
+        onShortcutKeyDownListener = listener
+    }
+
+    fun dispatchShortcutKeyDown(event: KeyEvent): Boolean =
+        onShortcutKeyDownListener?.invoke(event) ?: false
+
+    internal fun dispatchWindowKeyDownWithShortcuts(event: KeyEvent): Boolean {
+        if (dispatchShortcutKeyDown(event)) {
+            return true
+        }
+        nativeWidget.dispatchFromBrowser("keydown", event)
+        if (!event.isPropagationStopped) {
+            dispatchKeyEventToDescendants(nativeWidget, "keydown", event, isKeyDown = true)
+        }
+        return event.isDefaultPrevented || event.isPropagationStopped
     }
 }

@@ -8,7 +8,7 @@ import com.nexustools.genericui.nativeimpl.system.UiTimerNativeImpl
  * `window.clearTimeout` / `window.clearInterval` via [WebBrowserDomBridge], with automatic fallback to
  * [DefaultUiTimerNativeImpl] for deterministic headless unit tests.
  */
-class WebUiTimerImpl : DefaultUiTimerNativeImpl() {
+internal class WebUiTimerImpl : DefaultUiTimerNativeImpl() {
 
     private class BrowserTimerHandle(
         val browserTimerId: Int,

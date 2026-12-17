@@ -7,7 +7,7 @@ import com.nexustools.genericui.nativeimpl.shell.MenuItemNativeImpl
  * Web implementation of [MenuItemNativeImpl] supporting standard (`<genericui:menuitem>`),
  * checkable (`<genericui:checkmenuitem>`), and radio (`<genericui:radiomenuitem>`) menu items.
  */
-class WebMenuItemImpl(
+internal class WebMenuItemImpl(
     val checkable: Boolean = false,
     val radio: Boolean = false
 ) : WebBaseNativeImpl(
@@ -113,7 +113,12 @@ class WebMenuItemImpl(
 
     override fun setIcon(icon: String?) {
         iconName = icon
-        if (icon != null) nativeWidget.setAttribute("data-icon", icon) else nativeWidget.removeAttribute("data-icon")
+        if (icon != null) {
+            val iconAttr = if (icon.trim().startsWith("<")) "inline-svg" else icon
+            nativeWidget.setAttribute("data-icon", iconAttr)
+        } else {
+            nativeWidget.removeAttribute("data-icon")
+        }
     }
 
     override fun getIcon(): String? = iconName

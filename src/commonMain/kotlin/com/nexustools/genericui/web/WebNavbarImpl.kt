@@ -9,7 +9,7 @@ import com.nexustools.genericui.resources.ResourceType
 /**
  * Web implementation of [NavbarNativeImpl] rendered as a Bootstrap 5 `<genericui:navbar class="navbar navbar-expand">`.
  */
-class WebNavbarImpl :
+internal class WebNavbarImpl :
     WebBaseContainerNativeImpl("genericui:navbar", "navbar navbar-expand bg-body-tertiary border-bottom px-3"),
     NavbarNativeImpl<WebDomElement> {
 

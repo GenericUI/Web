@@ -9,7 +9,7 @@ import com.nexustools.genericui.component.layout.ResponsiveColumnLayoutImpl
  * and each [com.nexustools.genericui.component.layout.Column] in [ColumnLayout.columns] directly to Bootstrap 5's
  * `.col`, `.col-auto`, `.col-1`..`.col-12`, `.col-{sm,md,lg,xl,xxl}-{1..12|auto}`, `.offset-*`, and `.order-*` classes.
  */
-class WebColumnLayoutImpl(
+internal class WebColumnLayoutImpl(
     layout: ColumnLayout
 ) : ResponsiveColumnLayoutImpl(layout) {
 

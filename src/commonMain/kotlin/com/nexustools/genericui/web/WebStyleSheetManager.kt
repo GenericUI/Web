@@ -12,7 +12,6 @@ import com.nexustools.genericui.style.css.ComputedStyle
 import com.nexustools.genericui.style.css.CssStyleSheet
 import com.nexustools.genericui.style.css.PrecompiledStyleSheet
 import com.nexustools.genericui.style.css.StyleSheetRegistry
-import com.nexustools.genericui.style.sass.SassCompiler
 import com.nexustools.genericui.style.theme.SystemThemeDetector
 import com.nexustools.genericui.style.theme.ThemeConfig
 import com.nexustools.genericui.style.theme.ThemeStyleSheetRegistry
@@ -38,7 +37,9 @@ object WebStyleSheetManager {
     private fun sanitizeCssTextForWeb(raw: String): String {
         if (raw.isBlank()) return ""
         if (BackendStyleMask.containsGenericUiBackendDirective(raw)) {
-            return SassCompiler.compileToWebCss(raw)
+            return serializeCssStyleSheetToCss(
+                CssStyleSheet.parse(raw, BackendTarget.Web).apply { sourceCssText = "" }
+            )
         }
         return raw
     }
@@ -124,17 +125,22 @@ object WebStyleSheetManager {
         val registeredSheet = StyleSheetRegistry.resolveByResourceId(resourceId)
             ?: Resources.getStyleSheet(resourceId)
         if (registeredSheet != null) {
+            val candidateHref = normalizeCssHref(registeredSheet.cssResourcePath)
+            if (isBuiltInStyleSheetFileName(candidateHref)) {
+                return candidateHref
+            }
+            resolvePreloadedExternalCssUrlByPath(candidateHref)?.let { return it }
+            resolvePreloadedCssDataUrlByPath(candidateHref)?.let { return it }
             val cssText = sanitizeCssTextForWeb(
                 registeredSheet.rawCss.ifBlank { registeredSheet.styleSheet.sourceCssText }
             )
             if (cssText.isNotBlank()) {
                 return DataUrlCodec.encodeUtf8Text(cssText, "text/css")
             }
-            val candidateHref = normalizeCssHref(registeredSheet.cssResourcePath)
-            if (isBuiltInStyleSheetFileName(candidateHref)) {
-                return candidateHref
+            val serializedFromRules = serializeCompiledStyleSheetToCss(registeredSheet)
+            if (serializedFromRules.isNotBlank()) {
+                return DataUrlCodec.encodeUtf8Text(serializedFromRules, "text/css")
             }
-            resolvePreloadedCssDataUrlByPath(candidateHref)?.let { return it }
             return candidateHref
         }
 
@@ -165,6 +171,12 @@ object WebStyleSheetManager {
     fun resolveIsolatedStyleSheetHref(styleSheet: PrecompiledStyleSheet): String {
         canonicalBuiltInHref(styleSheet.cssResourcePath)?.let { return it }
         canonicalBuiltInHref(styleSheet.sourcePath)?.let { return it }
+
+        for (candidate in listOf(styleSheet.cssResourcePath, styleSheet.sourcePath, styleSheet.name)) {
+            if (candidate.isNotBlank()) {
+                resolvePreloadedExternalCssUrlByPath(candidate)?.let { return it }
+            }
+        }
 
         val inlineCss = sanitizeCssTextForWeb(
             styleSheet.rawCss.ifBlank { styleSheet.styleSheet.sourceCssText }
@@ -595,9 +607,15 @@ object WebStyleSheetManager {
             src.startsWith("gui/") ||
             src.startsWith("res://gui/") ||
             normName == "style" ||
+            normName.endsWith("_style") ||
             normName.startsWith("module_") ||
             css.endsWith("/style.css") ||
-            css == "style.css"
+            css == "style.css" ||
+            css.endsWith("_style.css") ||
+            src.endsWith("/style.scss") ||
+            src == "style.scss" ||
+            src.endsWith("/style.css") ||
+            src == "style.css"
     }
 
     private fun linkOrderTier(href: String, isLibraryStyleSheet: Boolean = false): Int {
@@ -847,7 +865,6 @@ object WebStyleSheetManager {
         rootElement: WebDomElement? = WebApplicationImpl.activeApplication?.nativeApplication
     ) {
         val librarySheets = mutableListOf<PrecompiledStyleSheet>()
-        val appOrOtherSheets = mutableListOf<PrecompiledStyleSheet>()
         for (sheet in StyleSheetRegistry.all()) {
             val isBuiltIn = isBuiltInStyleSheetFileName(sheet.cssResourcePath) ||
                 isBuiltInStyleSheetFileName(sheet.name) ||
@@ -863,8 +880,6 @@ object WebStyleSheetManager {
             if (!hasContent) continue
             if (isLibraryStyleSheetSpec(sheet)) {
                 librarySheets.add(sheet)
-            } else {
-                appOrOtherSheets.add(sheet)
             }
         }
 
@@ -887,10 +902,6 @@ object WebStyleSheetManager {
                 parsedStyleSheetsByHref[href] = themeCssSheet.filterForBackend(BackendTarget.Web)
                 mountStyleSheetLink(href, rootElement, isLibraryStyleSheet = false)
             }
-        }
-
-        for (sheet in appOrOtherSheets) {
-            addStyleSheetInternal(sheet, rootElement, isLibraryStyleSheet = false)
         }
     }
 

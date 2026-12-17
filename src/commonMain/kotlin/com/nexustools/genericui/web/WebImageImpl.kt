@@ -25,7 +25,7 @@ import kotlinx.coroutines.Job
  * checks `complete`) so placeholder loading images, `isLoading`, and `onLoad` / `onError` work
  * consistently in both live browsers and simulated `:web` test environments without custom download caching.
  */
-class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
+internal class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
     private var sourceUrl: String? = null
     private var sourceResId: ResourceID? = null
     private var placeholderUrl: String? = ImageLoader.DEFAULT_PLACEHOLDER_URI
@@ -34,6 +34,14 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
     private var antialiasing: Boolean = true
     private var loadingState: Boolean = false
     private var activeLoadGeneration: Int = 0
+    private var loadCallbackNotifiedGeneration: Int = -1
+
+    private fun notifyOnLoadOnce(generation: Int = activeLoadGeneration) {
+        if (loadCallbackNotifiedGeneration != generation) {
+            loadCallbackNotifiedGeneration = generation
+            onLoadCallback?.invoke()
+        }
+    }
     private var activeLoadJob: Job? = null
     private var retainedBuffer: ImageBuffer? = null
     private var tintColor: RgbaColor? = null
@@ -51,7 +59,7 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
                 nativeWidget.removeAttribute("data-genericui-loading")
                 nativeWidget.removeAttribute("data-genericui-placeholder-active")
             }
-            onLoadCallback?.invoke()
+            notifyOnLoadOnce(activeLoadGeneration)
         }
         nativeWidget.addEventListener("error") {
             loadingState = false
@@ -126,9 +134,7 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
                 nativeWidget.setAttribute("data-natural-width", dims.first.toString())
                 nativeWidget.setAttribute("data-natural-height", dims.second.toString())
             }
-            if (!WebBrowserDomBridge.isBrowserEnvironment) {
-                onLoadCallback?.invoke()
-            }
+            notifyOnLoadOnce(gen)
             return
         }
 
@@ -156,7 +162,7 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
                     nativeWidget.removeAttribute("data-genericui-placeholder-active")
                     nativeWidget.setAttribute("src", resolved)
                     if (wasLoading && !WebBrowserDomBridge.isBrowserEnvironment) {
-                        onLoadCallback?.invoke()
+                        notifyOnLoadOnce(gen)
                     }
                 }
             },
@@ -174,7 +180,7 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
     }
 
     override fun setImageBuffer(buffer: ImageBuffer?) {
-        activeLoadGeneration++
+        val gen = ++activeLoadGeneration
         activeLoadJob?.cancel()
         activeLoadJob = null
         retainedBuffer = buffer
@@ -206,7 +212,7 @@ class WebImageImpl : WebBaseNativeImpl("img"), ImageNativeImpl<WebDomElement> {
         nativeWidget.setAttribute("src", dataUrl)
         nativeWidget.setAttribute("data-natural-width", buffer.width.toString())
         nativeWidget.setAttribute("data-natural-height", buffer.height.toString())
-        onLoadCallback?.invoke()
+        notifyOnLoadOnce(gen)
     }
 
     override fun getSourceUrl(): String? = sourceUrl

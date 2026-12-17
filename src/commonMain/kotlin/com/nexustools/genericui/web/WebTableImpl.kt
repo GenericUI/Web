@@ -5,7 +5,7 @@ import com.nexustools.genericui.nativeimpl.content.TableNativeImpl
 /**
  * Web implementation of [TableNativeImpl] rendered as `<table class="table">`.
  */
-class WebTableImpl : WebBaseContainerNativeImpl("table", "table"), TableNativeImpl<WebDomElement> {
+internal class WebTableImpl : WebBaseContainerNativeImpl("table", "table"), TableNativeImpl<WebDomElement> {
     override fun setHeaders(headers: List<String>) {
         nativeWidget.setAttribute("data-columns", headers.joinToString("|"))
     }

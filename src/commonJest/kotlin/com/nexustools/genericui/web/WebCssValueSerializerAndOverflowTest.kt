@@ -228,10 +228,33 @@ val webCssValueSerializerAndOverflowSuite: JestSuiteNode = jestSuite("WebCssValu
         val prevFactory = GenericUI.activeFactory
         val factory = WebNativeFactory()
         GenericUI.activeFactory = factory
+        factory.createApplication()
         val window = Window("Container Overflow & Scroll Test")
         try {
-            val container = Container()
-            val scrollView = ScrollView()
+            val container = Container().apply {
+                style.display = CssDisplay.BLOCK
+                style.width = CssLength.dp(200f)
+                style.height = CssLength.dp(100f)
+            }
+            val verticalContent = Container().apply {
+                style.display = CssDisplay.BLOCK
+                style.flexShrink = 0f
+                style.width = CssLength.dp(50f)
+                style.height = CssLength.dp(600f)
+            }
+            container.addChild(verticalContent)
+            val scrollView = ScrollView().apply {
+                style.display = CssDisplay.BLOCK
+                style.width = CssLength.dp(200f)
+                style.height = CssLength.dp(100f)
+            }
+            val scrollContent = Container().apply {
+                style.display = CssDisplay.BLOCK
+                style.flexShrink = 0f
+                style.width = CssLength.dp(600f)
+                style.height = CssLength.dp(1500f)
+            }
+            scrollView.addChild(scrollContent)
             window.addChild(container)
             window.addChild(scrollView)
             window.show(factory)
@@ -263,7 +286,12 @@ val webCssValueSerializerAndOverflowSuite: JestSuiteNode = jestSuite("WebCssValu
             expect(scrollImpl.getScrollX()).toEqual(40)
             expect(scrollImpl.getScrollY()).toEqual(320)
             scrollImpl.scrollToBottom()
-            expect(scrollImpl.getScrollY()).toEqual(1500)
+            val expectedBottomY = if (WebBrowserDomBridge.isBrowserEnvironment) {
+                (scrollImpl.getScrollHeight() - 100).coerceAtLeast(0)
+            } else {
+                1500
+            }
+            expect(scrollImpl.getScrollY()).toEqual(expectedBottomY)
 
             expect(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains("genericui\\:container,")).toBe(true)
             expect(WebNamespaceSpec.DEFAULT_GENERICUI_CSS.contains("genericui\\:popover,")).toBe(true)

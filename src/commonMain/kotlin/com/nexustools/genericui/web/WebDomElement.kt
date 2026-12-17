@@ -8,7 +8,10 @@ package com.nexustools.genericui.web
  * so that `:web` widgets can be tested deterministically in common/JS/Wasm tests while mapping 1:1 to
  * browser DOM elements via [WebBrowserDomBridge].
  */
-class WebDomElement(val tagName: String) {
+class WebDomElement(
+    val tagName: String,
+    internal val isSvgNamespace: Boolean = false
+) {
     internal var browserPeer: Any? = null
     internal var ownerNativeImpl: com.nexustools.genericui.core.NativeImpl<*>? = null
     internal var domMountWrapper: WebDomElement? = null
@@ -412,12 +415,33 @@ class WebDomElement(val tagName: String) {
                 }
             }
         }
+        val effectivePayload = if (type == "click" && payload == null) this else payload
+        val invokeListenersOnTarget: (WebDomElement) -> Unit = { target ->
+            target.listeners[type]?.toList()?.forEach { it(effectivePayload) }
+        }
+        val dispatchChain: () -> Unit = {
+            if (com.nexustools.genericui.event.EventPropagation.bubbles(type)) {
+                var cur: WebDomElement? = this
+                while (cur != null) {
+                    if (!(cur.disabled && type in DISABLED_BLOCKED_EVENTS)) {
+                        invokeListenersOnTarget(cur)
+                        val stopped = (payload as? com.nexustools.genericui.event.PointerEvent)?.isPropagationStopped == true ||
+                            (payload as? com.nexustools.genericui.event.WheelEvent)?.isPropagationStopped == true ||
+                            (payload as? com.nexustools.genericui.event.KeyEvent)?.isPropagationStopped == true
+                        if (stopped) break
+                    }
+                    cur = cur.parent
+                }
+            } else {
+                invokeListenersOnTarget(this)
+            }
+        }
         if (type == "click") {
             com.nexustools.genericui.event.PopupMouseCaptureManager.withApprovedClickDispatch {
-                listeners[type]?.toList()?.forEach { it(payload) }
+                dispatchChain()
             }
         } else {
-            listeners[type]?.toList()?.forEach { it(payload) }
+            dispatchChain()
         }
         forwardGlobalPointerDragIfNeeded(type, payload)
     }
@@ -516,12 +540,33 @@ class WebDomElement(val tagName: String) {
                 if (interceptPopupClick(px, py, targetDom)) return
             }
         }
+        val effectivePayload = if (type == "click" && payload == null) this else payload
+        val invokeListenersOnTarget: (WebDomElement) -> Unit = { target ->
+            target.listeners[type]?.toList()?.forEach { it(effectivePayload) }
+        }
+        val dispatchChain: () -> Unit = {
+            if (com.nexustools.genericui.event.EventPropagation.bubbles(type)) {
+                var cur: WebDomElement? = this
+                while (cur != null) {
+                    if (!(cur.disabled && type in DISABLED_BLOCKED_EVENTS)) {
+                        invokeListenersOnTarget(cur)
+                        val stopped = (payload as? com.nexustools.genericui.event.PointerEvent)?.isPropagationStopped == true ||
+                            (payload as? com.nexustools.genericui.event.WheelEvent)?.isPropagationStopped == true ||
+                            (payload as? com.nexustools.genericui.event.KeyEvent)?.isPropagationStopped == true
+                        if (stopped) break
+                    }
+                    cur = cur.parent
+                }
+            } else {
+                invokeListenersOnTarget(this)
+            }
+        }
         if (type == "click") {
             com.nexustools.genericui.event.PopupMouseCaptureManager.withApprovedClickDispatch {
-                listeners[type]?.toList()?.forEach { it(payload) }
+                dispatchChain()
             }
         } else {
-            listeners[type]?.toList()?.forEach { it(payload) }
+            dispatchChain()
         }
         forwardGlobalPointerDragIfNeeded(type, payload)
     }

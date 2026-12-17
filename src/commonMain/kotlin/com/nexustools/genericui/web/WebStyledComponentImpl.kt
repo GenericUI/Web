@@ -10,7 +10,7 @@ import com.nexustools.genericui.style.css.StyledVisualSpec
  * (or an explicit custom tag) with full [StyledVisualSpec] support and interactive `:hover`,
  * `:focus`, `:active`, and `:disabled` visual state overrides.
  */
-class WebStyledComponentImpl(
+internal class WebStyledComponentImpl(
     classPrefix: String = "styled-component",
     tagName: String = "genericui:styled-component"
 ) : WebBaseNativeImpl(

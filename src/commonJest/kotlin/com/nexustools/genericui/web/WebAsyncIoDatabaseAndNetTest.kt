@@ -230,6 +230,12 @@ val webAsyncIoDatabaseAndNetSuite: JestSuiteNode = jestSuite("WebAsyncIoDatabase
         expect(changedEvents.last().first).toEqual("ui.theme")
         expect(prefs.getString("ui.theme")).toEqual("light")
 
+        val otherPrefs = PreferenceStore(appName = "WebAsyncStudioApp", factory = factory)
+        otherPrefs.remove("ui.zoom")
+        expect(prefs.contains("ui.zoom")).toBe(false)
+        expect("ui.zoom" in prefs.keys()).toBe(false)
+        expect(prefs.getValue("ui.zoom")).toBeNull()
+
         prefs.clear()
         expect(prefs.keys().isEmpty()).toBe(true)
         expect(WebBrowserDomBridge.localStorageGetItem("genericui:ui.theme")).toBeNull()

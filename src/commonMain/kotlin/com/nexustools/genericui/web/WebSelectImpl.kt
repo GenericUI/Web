@@ -5,7 +5,7 @@ import com.nexustools.genericui.nativeimpl.form.SelectNativeImpl
 /**
  * Web implementation of [SelectNativeImpl] rendered as `<select class="form-select">`.
  */
-class WebSelectImpl : WebBaseNativeImpl("select", "form-select"), SelectNativeImpl<WebDomElement> {
+internal class WebSelectImpl : WebBaseNativeImpl("select", "form-select"), SelectNativeImpl<WebDomElement> {
     private var optionsList: List<Pair<String, String>> = emptyList()
     private var selectedValue: String? = null
     private var onSelectionChangedListener: ((String) -> Unit)? = null

@@ -76,6 +76,7 @@ val webAnimationAndTransitionSuite: JestSuiteNode = jestSuite("WebAnimationAndTr
         val factory = WebNativeFactory()
         GenericUI.initialize(factory)
 
+        val isBrowser = WebBrowserDomBridge.isBrowserEnvironment
         val rawImpl = WebContainerImpl()
         expect(rawImpl.runNativeTransition(
                 property = "opacity",
@@ -87,7 +88,7 @@ val webAnimationAndTransitionSuite: JestSuiteNode = jestSuite("WebAnimationAndTr
                     CssTimingFunction.LINEAR
                 ),
                 onComplete = {}
-            )).toBe(false)
+            )).toBe(isBrowser)
         rawImpl.dispose()
 
         val window = Window(title = "Web Transition Fallback Test")
@@ -99,15 +100,19 @@ val webAnimationAndTransitionSuite: JestSuiteNode = jestSuite("WebAnimationAndTr
         comp.style.opacity = 1f
         comp.style.opacity = 0f
 
-        expect(comp.transitionController.hasActiveSoftwareTransition("opacity")).toBe(true)
+        if (!isBrowser) {
+            expect(comp.transitionController.hasActiveSoftwareTransition("opacity")).toBe(true)
 
-        Animator.advanceTimeBy(100.0)
-        val mid = comp.transitionController.currentFrameState.opacity
-        expect(abs(mid - 0.5f) < 0.05f).toBe(true)
+            Animator.advanceTimeBy(100.0)
+            val mid = comp.transitionController.currentFrameState.opacity
+            expect(abs(mid - 0.5f) < 0.05f).toBe(true)
 
-        Animator.flushAll()
-        expect(comp.transitionController.hasActiveSoftwareTransition("opacity")).toBe(false)
-        expect(comp.transitionController.currentFrameState.opacity).toEqual(0f)
+            Animator.flushAll()
+            expect(comp.transitionController.hasActiveSoftwareTransition("opacity")).toBe(false)
+            expect(comp.transitionController.currentFrameState.opacity).toEqual(0f)
+        } else {
+            expect(comp.transitionController.hasActiveSoftwareTransition("opacity")).toBe(false)
+        }
 
         window.close()
         window.dispose()
@@ -134,7 +139,7 @@ val webAnimationAndTransitionSuite: JestSuiteNode = jestSuite("WebAnimationAndTr
                 delayMs = 0,
                 timingCss = "linear",
                 onComplete = {}
-            )).toBe(false)
+            )).toBe(WebBrowserDomBridge.isBrowserEnvironment)
 
     }
 }
