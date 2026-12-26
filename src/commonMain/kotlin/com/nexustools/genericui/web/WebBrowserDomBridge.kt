@@ -1890,3 +1890,59 @@ private fun readLongBE(buf: ByteArray, offset: Int): Long {
     }
     return acc
 }
+
+internal fun buildBrowserPointerEvent(
+    clientX: Float,
+    clientY: Float,
+    rectLeft: Float = 0f,
+    rectTop: Float = 0f,
+    button: Int = 0,
+    buttonsMask: Int = 0,
+    pressure: Float = 0.5f,
+    pointerId: Int = 0,
+    isPrimary: Boolean = true,
+    shiftKey: Boolean = false,
+    ctrlKey: Boolean = false,
+    altKey: Boolean = false,
+    metaKey: Boolean = false,
+    clickCount: Int = 1
+): com.nexustools.genericui.event.PointerEvent = com.nexustools.genericui.event.PointerEvent(
+    x = clientX - rectLeft,
+    y = clientY - rectTop,
+    screenX = clientX,
+    screenY = clientY,
+    button = button,
+    buttonsMask = buttonsMask,
+    pressure = pressure,
+    pointerId = pointerId,
+    isPrimary = isPrimary,
+    shiftKey = shiftKey,
+    ctrlKey = ctrlKey,
+    altKey = altKey,
+    metaKey = metaKey,
+    clickCount = clickCount.coerceAtLeast(1)
+)
+
+internal fun buildBrowserWheelEvent(
+    clientX: Float,
+    clientY: Float,
+    rectLeft: Float = 0f,
+    rectTop: Float = 0f,
+    deltaX: Float = 0f,
+    deltaY: Float = 0f,
+    deltaZ: Float = 0f,
+    shiftKey: Boolean = false,
+    ctrlKey: Boolean = false,
+    altKey: Boolean = false,
+    metaKey: Boolean = false
+): com.nexustools.genericui.event.WheelEvent = com.nexustools.genericui.event.WheelEvent(
+    x = clientX - rectLeft,
+    y = clientY - rectTop,
+    deltaX = deltaX,
+    deltaY = deltaY,
+    deltaZ = deltaZ,
+    shiftKey = shiftKey,
+    ctrlKey = ctrlKey,
+    altKey = altKey,
+    metaKey = metaKey
+)

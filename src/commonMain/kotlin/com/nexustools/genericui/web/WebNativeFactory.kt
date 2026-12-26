@@ -152,7 +152,7 @@ class WebNativeFactory(
         multiline: Boolean,
         classPrefix: String
     ): StyledTextInputNativeImpl<*> = WebStyledTextInputImpl(multiline = multiline, classPrefix = classPrefix)
-    override fun createSelect(): SelectNativeImpl<*> = WebSelectImpl()
+    override fun createSelect(editable: Boolean): SelectNativeImpl<*> = WebSelectImpl(editable = editable)
     override fun createCheckbox(switchStyle: Boolean, radioStyle: Boolean): CheckboxNativeImpl<*> = WebCheckboxImpl(switchStyle, radioStyle)
     override fun createRangeSlider(): RangeSliderNativeImpl<*> = WebRangeSliderImpl()
 

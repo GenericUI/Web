@@ -68,11 +68,14 @@ internal open class WebButtonImpl(
 
     protected open fun syncButtonContent() {
         val rawIcon = iconName?.trim().orEmpty()
-        nativeWidget.clearChildren()
         if (rawIcon.isEmpty() && iconResId == null) {
+            if (nativeWidget.children.isNotEmpty()) {
+                nativeWidget.clearChildren()
+            }
             nativeWidget.textContent = textValue
             return
         }
+        nativeWidget.clearChildren()
 
         if (rawIcon.startsWith("<svg", ignoreCase = true)) {
             val svgEl = WebDomContentBuilder.parseAndSanitizeSvgElement(

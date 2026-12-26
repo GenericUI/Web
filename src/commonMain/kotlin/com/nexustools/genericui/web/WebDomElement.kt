@@ -215,16 +215,31 @@ class WebDomElement(
     val children: MutableList<WebDomElement> = mutableListOf()
     var parent: WebDomElement? = null
 
-    var textContent: String = ""
+    private var backingTextContent: String = ""
+    private var backingInnerHTML: String = ""
+
+    var textContent: String
+        get() = backingTextContent
         set(value) {
-            if (field == value) return
-            field = value
+            if (backingTextContent == value && children.isEmpty()) return
+            if (children.isNotEmpty()) {
+                children.forEach { it.parent = null }
+                children.clear()
+            }
+            backingInnerHTML = ""
+            backingTextContent = value
             WebBrowserDomBridge.syncTextContent(this, value)
         }
 
-    var innerHTML: String = ""
+    var innerHTML: String
+        get() = backingInnerHTML
         set(value) {
-            field = value
+            if (children.isNotEmpty()) {
+                children.forEach { it.parent = null }
+                children.clear()
+            }
+            backingTextContent = ""
+            backingInnerHTML = value
             WebBrowserDomBridge.syncInnerHTML(this, value)
         }
 
@@ -503,6 +518,8 @@ class WebDomElement(
     fun clearChildren() {
         children.forEach { it.parent = null }
         children.clear()
+        backingTextContent = ""
+        backingInnerHTML = ""
         WebBrowserDomBridge.clearChildren(this)
     }
 

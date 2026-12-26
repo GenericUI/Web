@@ -6,7 +6,6 @@ import com.nexustools.genericui.component.dialog.SelectedFile
 import com.nexustools.genericui.enums.bootstrap.BootstrapType
 import com.nexustools.genericui.event.KeyEvent
 import com.nexustools.genericui.event.PointerEvent
-import com.nexustools.genericui.event.WheelEvent
 import com.nexustools.genericui.image.ImageBuffer
 import com.nexustools.genericui.res.DataUrlCodec
 import kotlin.coroutines.resume
@@ -193,7 +192,13 @@ private external fun wasmEnsurePopupCaptureListenersInstalled(
     "}); " +
     "peer.addEventListener('cancel', () => { onCancel(); }); " +
     "peer.addEventListener('wheel', (ev) => { " +
-    "  if (onWheel(ev.deltaX || 0, ev.deltaY || 0, ev.clientX || 0, ev.clientY || 0) && ev && typeof ev.stopPropagation === 'function') { " +
+    "  const cx = ev.clientX || 0; const cy = ev.clientY || 0; " +
+    "  let rl = 0; let rt = 0; " +
+    "  if (typeof peer.getBoundingClientRect === 'function') { " +
+    "    const r = peer.getBoundingClientRect(); " +
+    "    if (r && typeof r.left === 'number' && typeof r.top === 'number') { rl = r.left; rt = r.top; } " +
+    "  } " +
+    "  if (onWheel(cx, cy, rl, rt, ev.deltaX || 0, ev.deltaY || 0, ev.deltaZ || 0, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey) && ev && typeof ev.stopPropagation === 'function') { " +
     "    ev.stopPropagation(); " +
     "  } " +
     "}); " +
@@ -214,15 +219,28 @@ private external fun wasmAttachBasicListeners(
     onInput: (String, Boolean) -> Unit,
     onChange: (String, Boolean) -> Unit,
     onCancel: () -> Unit,
-    onWheel: (Float, Float, Float, Float) -> Boolean,
+    onWheel: (Float, Float, Float, Float, Float, Float, Float, Boolean, Boolean, Boolean, Boolean) -> Boolean,
     onLoad: () -> Unit,
     onError: () -> Unit,
     onScroll: (Double, Double, Int, Int, Int, Int) -> Unit
 )
 
 @JsFun("(peer, hasContextMenuListener, onContextMenu, onLongPressContextMenu, onPointerDown, onPointerMove, onPointerUp, onKeyDown, onKeyUp) => { " +
+    "const rectOrigin = () => { " +
+    "  if (typeof peer.getBoundingClientRect === 'function') { " +
+    "    const r = peer.getBoundingClientRect(); " +
+    "    if (r && typeof r.left === 'number' && typeof r.top === 'number') return [r.left, r.top]; " +
+    "  } " +
+    "  return [0, 0]; " +
+    "}; " +
     "const ptr = (ev, defBtn, cb) => { " +
-    "  if (cb(ev.clientX || 0, ev.clientY || 0, typeof ev.button === 'number' ? ev.button : defBtn, ev.buttons || 0, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey) && ev && typeof ev.stopPropagation === 'function') { " +
+    "  const cx = ev.clientX || 0; const cy = ev.clientY || 0; " +
+    "  const ro = rectOrigin(); " +
+    "  const pid = typeof ev.pointerId === 'number' ? (ev.pointerId | 0) : 0; " +
+    "  const pres = typeof ev.pressure === 'number' ? ev.pressure : 0.5; " +
+    "  const cc = (typeof ev.detail === 'number' && ev.detail > 0) ? (ev.detail | 0) : 1; " +
+    "  const flags = (ev.shiftKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 4 : 0) | (ev.metaKey ? 8 : 0) | ((typeof ev.isPrimary === 'boolean' ? ev.isPrimary : true) ? 16 : 0); " +
+    "  if (cb(cx, cy, ro[0], ro[1], typeof ev.button === 'number' ? ev.button : defBtn, ev.buttons || 0, pres, pid, cc, flags) && ev && typeof ev.stopPropagation === 'function') { " +
     "    ev.stopPropagation(); " +
     "  } " +
     "}; " +
@@ -253,7 +271,7 @@ private external fun wasmAttachBasicListeners(
     "    startX = ev.touches[0].clientX || 0; startY = ev.touches[0].clientY || 0; " +
     "    lpTimer = window.setTimeout(() => { " +
     "      lpTimer = null; " +
-    "      if (!peer.disabled && hasContextMenuListener()) { lpFired = true; onLongPressContextMenu(startX, startY); } " +
+    "      if (!peer.disabled && hasContextMenuListener()) { lpFired = true; const ro = rectOrigin(); onLongPressContextMenu(startX, startY, ro[0], ro[1]); } " +
     "    }, 500); " +
     "  } " +
     "}); " +
@@ -295,11 +313,11 @@ private external fun wasmAttachBasicListeners(
 private external fun wasmAttachInputListeners(
     peer: JsAny,
     hasContextMenuListener: () -> Boolean,
-    onContextMenu: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Boolean,
-    onLongPressContextMenu: (Float, Float) -> Unit,
-    onPointerDown: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Boolean,
-    onPointerMove: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Boolean,
-    onPointerUp: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Boolean,
+    onContextMenu: (Float, Float, Float, Float, Int, Int, Float, Int, Int, Int) -> Boolean,
+    onLongPressContextMenu: (Float, Float, Float, Float) -> Unit,
+    onPointerDown: (Float, Float, Float, Float, Int, Int, Float, Int, Int, Int) -> Boolean,
+    onPointerMove: (Float, Float, Float, Float, Int, Int, Float, Int, Int, Int) -> Boolean,
+    onPointerUp: (Float, Float, Float, Float, Int, Int, Float, Int, Int, Int) -> Boolean,
     onKeyDown: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Int,
     onKeyUp: (Int, String, String, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Int
 )
@@ -911,7 +929,14 @@ private external fun wasmAttachLazyViewportObserver(
     "  const win = typeof window !== 'undefined' ? window : null; " +
     "  if (!win || win.__genericUiGlobalPointerDragInstalled) return; " +
     "  win.__genericUiGlobalPointerDragInstalled = true; " +
-    "  const ptr = (ev, cb) => { cb(ev.clientX || 0, ev.clientY || 0, typeof ev.button === 'number' ? ev.button : 0, ev.buttons || 0, !!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey); }; " +
+    "  const ptr = (ev, cb) => { " +
+    "    const cx = ev.clientX || 0; const cy = ev.clientY || 0; " +
+    "    const pid = typeof ev.pointerId === 'number' ? (ev.pointerId | 0) : 0; " +
+    "    const pres = typeof ev.pressure === 'number' ? ev.pressure : 0.5; " +
+    "    const cc = (typeof ev.detail === 'number' && ev.detail > 0) ? (ev.detail | 0) : 1; " +
+    "    const flags = (ev.shiftKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 4 : 0) | (ev.metaKey ? 8 : 0) | ((typeof ev.isPrimary === 'boolean' ? ev.isPrimary : true) ? 16 : 0); " +
+    "    cb(cx, cy, typeof ev.button === 'number' ? ev.button : 0, ev.buttons || 0, pres, pid, cc, flags); " +
+    "  }; " +
     "  const moveHandler = (ev) => ptr(ev, onMove); " +
     "  const upHandler = (ev) => ptr(ev, onUp); " +
     "  win.addEventListener('pointermove', moveHandler, true); " +
@@ -921,8 +946,8 @@ private external fun wasmAttachLazyViewportObserver(
     "  win.addEventListener('pointercancel', upHandler, true); " +
     "} catch (_e) {} }")
 private external fun wasmEnsureGlobalWindowPointerDragBridge(
-    onMove: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Unit,
-    onUp: (Float, Float, Int, Int, Boolean, Boolean, Boolean, Boolean) -> Unit
+    onMove: (Float, Float, Int, Int, Float, Int, Int, Int) -> Unit,
+    onUp: (Float, Float, Int, Int, Float, Int, Int, Int) -> Unit
 )
 
 @JsFun("(onShortcutKeyDown, onKeyDown, onKeyUp) => { " +
@@ -1605,6 +1630,34 @@ actual object WebBrowserDomBridge {
         return created
     }
 
+    private fun pointerFromWasmArgs(
+        clientX: Float,
+        clientY: Float,
+        rectLeft: Float,
+        rectTop: Float,
+        button: Int,
+        buttonsMask: Int,
+        pressure: Float,
+        pointerId: Int,
+        clickCount: Int,
+        flags: Int
+    ): PointerEvent = buildBrowserPointerEvent(
+        clientX = clientX,
+        clientY = clientY,
+        rectLeft = rectLeft,
+        rectTop = rectTop,
+        button = button,
+        buttonsMask = buttonsMask,
+        pressure = pressure,
+        pointerId = pointerId,
+        isPrimary = (flags and 16) != 0,
+        shiftKey = (flags and 1) != 0,
+        ctrlKey = (flags and 2) != 0,
+        altKey = (flags and 4) != 0,
+        metaKey = (flags and 8) != 0,
+        clickCount = clickCount
+    )
+
     actual val isBrowserEnvironment: Boolean
         get() = wasmIsBrowserEnv()
 
@@ -1699,8 +1752,20 @@ actual object WebBrowserDomBridge {
             onCancel = {
                 model.dispatchFromBrowser("cancel", null)
             },
-            onWheel = { dx, dy, cx, cy ->
-                val we = WheelEvent(dx, dy, cx, cy)
+            onWheel = { cx, cy, rl, rt, dx, dy, dz, shift, ctrl, alt, meta ->
+                val we = buildBrowserWheelEvent(
+                    clientX = cx,
+                    clientY = cy,
+                    rectLeft = rl,
+                    rectTop = rt,
+                    deltaX = dx,
+                    deltaY = dy,
+                    deltaZ = dz,
+                    shiftKey = shift,
+                    ctrlKey = ctrl,
+                    altKey = alt,
+                    metaKey = meta
+                )
                 model.dispatchFromBrowser("wheel", we)
                 we.isPropagationStopped
             },
@@ -1718,57 +1783,66 @@ actual object WebBrowserDomBridge {
         wasmAttachInputListeners(
             peer = peer,
             hasContextMenuListener = { "contextmenu" in model.eventListeners },
-            onContextMenu = { x, y, btn, btns, shift, ctrl, alt, meta ->
+            onContextMenu = { cx, cy, rl, rt, btn, btns, pressure, pointerId, clickCount, flags ->
                 if (!model.disabled && "contextmenu" in model.eventListeners) {
-                    val pe = PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
+                    val pe = pointerFromWasmArgs(cx, cy, rl, rt, btn, btns, pressure, pointerId, clickCount, flags)
                     model.dispatchFromBrowser("contextmenu", pe)
                     pe.isPropagationStopped
                 } else {
                     false
                 }
             },
-            onLongPressContextMenu = { lx, ly ->
+            onLongPressContextMenu = { lx, ly, rl, rt ->
                 if (!model.disabled && "contextmenu" in model.eventListeners) {
-                    model.dispatchEvent("contextmenu", PointerEvent(x = lx, y = ly, button = 2))
+                    model.dispatchEvent(
+                        "contextmenu",
+                        buildBrowserPointerEvent(
+                            clientX = lx,
+                            clientY = ly,
+                            rectLeft = rl,
+                            rectTop = rt,
+                            button = 2
+                        )
+                    )
                 }
             },
-            onPointerDown = { x, y, btn, btns, shift, ctrl, alt, meta ->
+            onPointerDown = { cx, cy, rl, rt, btn, btns, pressure, pointerId, clickCount, flags ->
                 if (!model.disabled) {
                     wasmEnsureGlobalWindowPointerDragBridge(
-                        onMove = { mx, my, mbtn, mbtns, mshift, mctrl, malt, mmeta ->
+                        onMove = { mx, my, mbtn, mbtns, mpressure, mpid, mcc, mflags ->
                             if (com.nexustools.genericui.event.PointerDragManager.isDragging) {
                                 com.nexustools.genericui.event.PointerDragManager.notifyGlobalPointerMove(
-                                    PointerEvent(x = mx, y = my, button = mbtn, buttonsMask = mbtns, shiftKey = mshift, ctrlKey = mctrl, altKey = malt, metaKey = mmeta)
+                                    pointerFromWasmArgs(mx, my, 0f, 0f, mbtn, mbtns, mpressure, mpid, mcc, mflags)
                                 )
                             }
                         },
-                        onUp = { ux, uy, ubtn, ubtns, ushift, uctrl, ualt, umeta ->
+                        onUp = { ux, uy, ubtn, ubtns, upressure, upid, ucc, uflags ->
                             if (com.nexustools.genericui.event.PointerDragManager.isDragging) {
                                 com.nexustools.genericui.event.PointerDragManager.notifyGlobalPointerUp(
-                                    PointerEvent(x = ux, y = uy, button = ubtn, buttonsMask = ubtns, shiftKey = ushift, ctrlKey = uctrl, altKey = ualt, metaKey = umeta)
+                                    pointerFromWasmArgs(ux, uy, 0f, 0f, ubtn, ubtns, upressure, upid, ucc, uflags)
                                 )
                             }
                         }
                     )
-                    val pe = PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
+                    val pe = pointerFromWasmArgs(cx, cy, rl, rt, btn, btns, pressure, pointerId, clickCount, flags)
                     model.dispatchFromBrowser("pointerdown", pe)
                     pe.isPropagationStopped
                 } else {
                     false
                 }
             },
-            onPointerMove = { x, y, btn, btns, shift, ctrl, alt, meta ->
+            onPointerMove = { cx, cy, rl, rt, btn, btns, pressure, pointerId, clickCount, flags ->
                 if (!model.disabled) {
-                    val pe = PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
+                    val pe = pointerFromWasmArgs(cx, cy, rl, rt, btn, btns, pressure, pointerId, clickCount, flags)
                     model.dispatchFromBrowser("pointermove", pe)
                     pe.isPropagationStopped
                 } else {
                     false
                 }
             },
-            onPointerUp = { x, y, btn, btns, shift, ctrl, alt, meta ->
+            onPointerUp = { cx, cy, rl, rt, btn, btns, pressure, pointerId, clickCount, flags ->
                 if (!model.disabled) {
-                    val pe = PointerEvent(x = x, y = y, button = btn, buttonsMask = btns, shiftKey = shift, ctrlKey = ctrl, altKey = alt, metaKey = meta)
+                    val pe = pointerFromWasmArgs(cx, cy, rl, rt, btn, btns, pressure, pointerId, clickCount, flags)
                     model.dispatchFromBrowser("pointerup", pe)
                     pe.isPropagationStopped
                 } else {

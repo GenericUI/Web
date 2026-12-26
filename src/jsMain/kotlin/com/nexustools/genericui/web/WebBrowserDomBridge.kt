@@ -4,7 +4,6 @@ import com.nexustools.genericui.component.dialog.SelectedFile
 import com.nexustools.genericui.enums.bootstrap.BootstrapType
 import com.nexustools.genericui.event.KeyEvent
 import com.nexustools.genericui.event.PointerEvent
-import com.nexustools.genericui.event.WheelEvent
 import com.nexustools.genericui.image.ImageBuffer
 import com.nexustools.genericui.res.DataUrlCodec
 import kotlin.coroutines.resume
@@ -284,7 +283,7 @@ actual object WebBrowserDomBridge {
                     longPressTriggered = false
                     stopDomPropagationIfStopped(event, true)
                 } else {
-                    val pe = toPointerEvent(event, defaultButton = 2)
+                    val pe = toPointerEvent(event, defaultButton = 2, targetPeer = peer)
                     model.dispatchFromBrowser("contextmenu", pe)
                     stopDomPropagationIfStopped(event, pe.isPropagationStopped)
                 }
@@ -304,9 +303,16 @@ actual object WebBrowserDomBridge {
                         longPressTimer = null
                         if (!model.disabled && "contextmenu" in model.eventListeners) {
                             longPressTriggered = true
+                            val (rectLeft, rectTop) = readElementRectOrigin(peer)
                             model.dispatchEvent(
                                 "contextmenu",
-                                PointerEvent(x = touchStartX, y = touchStartY, button = 2)
+                                buildBrowserPointerEvent(
+                                    clientX = touchStartX,
+                                    clientY = touchStartY,
+                                    rectLeft = rectLeft,
+                                    rectTop = rectTop,
+                                    button = 2
+                                )
                             )
                         }
                     }, WebDomElement.LONG_PRESS_THRESHOLD_MS)
@@ -342,31 +348,45 @@ actual object WebBrowserDomBridge {
         peer.addEventListener("pointerdown", { ev: dynamic ->
             if (!model.disabled) {
                 ensureGlobalWindowPointerDragBridge()
-                val pe = toPointerEvent(ev, defaultButton = 0)
+                val pe = toPointerEvent(ev, defaultButton = 0, targetPeer = peer)
                 model.dispatchFromBrowser("pointerdown", pe)
                 stopDomPropagationIfStopped(ev, pe.isPropagationStopped)
             }
         })
         peer.addEventListener("pointermove", { ev: dynamic ->
             if (!model.disabled) {
-                val pe = toPointerEvent(ev, defaultButton = 0)
+                val pe = toPointerEvent(ev, defaultButton = 0, targetPeer = peer)
                 model.dispatchFromBrowser("pointermove", pe)
                 stopDomPropagationIfStopped(ev, pe.isPropagationStopped)
             }
         })
         peer.addEventListener("pointerup", { ev: dynamic ->
             if (!model.disabled) {
-                val pe = toPointerEvent(ev, defaultButton = 0)
+                val pe = toPointerEvent(ev, defaultButton = 0, targetPeer = peer)
                 model.dispatchFromBrowser("pointerup", pe)
                 stopDomPropagationIfStopped(ev, pe.isPropagationStopped)
             }
         })
         peer.addEventListener("wheel", { ev: dynamic ->
-            val dx = (ev.deltaX as? Number)?.toFloat() ?: 0f
-            val dy = (ev.deltaY as? Number)?.toFloat() ?: 0f
             val cx = (ev.clientX as? Number)?.toFloat() ?: 0f
             val cy = (ev.clientY as? Number)?.toFloat() ?: 0f
-            val we = WheelEvent(dx, dy, cx, cy)
+            val (rectLeft, rectTop) = readElementRectOrigin(peer)
+            val dx = (ev.deltaX as? Number)?.toFloat() ?: 0f
+            val dy = (ev.deltaY as? Number)?.toFloat() ?: 0f
+            val dz = (ev.deltaZ as? Number)?.toFloat() ?: 0f
+            val we = buildBrowserWheelEvent(
+                clientX = cx,
+                clientY = cy,
+                rectLeft = rectLeft,
+                rectTop = rectTop,
+                deltaX = dx,
+                deltaY = dy,
+                deltaZ = dz,
+                shiftKey = (ev.shiftKey as? Boolean) ?: false,
+                ctrlKey = (ev.ctrlKey as? Boolean) ?: false,
+                altKey = (ev.altKey as? Boolean) ?: false,
+                metaKey = (ev.metaKey as? Boolean) ?: false
+            )
             model.dispatchFromBrowser("wheel", we)
             stopDomPropagationIfStopped(ev, we.isPropagationStopped)
         })
@@ -472,24 +492,45 @@ actual object WebBrowserDomBridge {
         }
     }
 
-    private fun toPointerEvent(ev: dynamic, defaultButton: Int): PointerEvent {
+    private fun readElementRectOrigin(peer: dynamic): Pair<Float, Float> {
+        if (peer == null) return 0f to 0f
+        val hasRectFn = js("(function(p) { return !!p && typeof p.getBoundingClientRect === 'function'; })")(peer) as Boolean
+        if (!hasRectFn) return 0f to 0f
+        val rect: dynamic = peer.getBoundingClientRect() ?: return 0f to 0f
+        val left = (rect.left as? Number)?.toFloat() ?: 0f
+        val top = (rect.top as? Number)?.toFloat() ?: 0f
+        return left to top
+    }
+
+    private fun toPointerEvent(ev: dynamic, defaultButton: Int, targetPeer: dynamic = null): PointerEvent {
         val cx = (ev.clientX as? Number)?.toFloat() ?: 0f
         val cy = (ev.clientY as? Number)?.toFloat() ?: 0f
+        val (rectLeft, rectTop) = readElementRectOrigin(targetPeer)
         val btn = (ev.button as? Number)?.toInt() ?: defaultButton
         val btns = (ev.buttons as? Number)?.toInt() ?: 0
+        val pressure = (ev.pressure as? Number)?.toFloat() ?: 0.5f
+        val pointerId = (ev.pointerId as? Number)?.toInt() ?: 0
+        val isPrimary = (ev.isPrimary as? Boolean) ?: true
         val shift = (ev.shiftKey as? Boolean) ?: false
         val ctrl = (ev.ctrlKey as? Boolean) ?: false
         val alt = (ev.altKey as? Boolean) ?: false
         val meta = (ev.metaKey as? Boolean) ?: false
-        return PointerEvent(
-            x = cx,
-            y = cy,
+        val clickCount = ((ev.detail as? Number)?.toInt() ?: 1).coerceAtLeast(1)
+        return buildBrowserPointerEvent(
+            clientX = cx,
+            clientY = cy,
+            rectLeft = rectLeft,
+            rectTop = rectTop,
             button = btn,
             buttonsMask = btns,
+            pressure = pressure,
+            pointerId = pointerId,
+            isPrimary = isPrimary,
             shiftKey = shift,
             ctrlKey = ctrl,
             altKey = alt,
-            metaKey = meta
+            metaKey = meta,
+            clickCount = clickCount
         )
     }
 
